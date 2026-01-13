@@ -1,0 +1,28 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "smartbar-4700",
+          "appId": "1:111924293210:android:d5449ab98f2b38d5d3f263",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "smartbar-4700",
+          "configurations": {
+            "android": "1:111924293210:android:d5449ab98f2b38d5d3f263",
+            "ios": "1:111924293210:ios:a0688c4894675ae0d3f263",
+            "macos": "1:111924293210:ios:a0688c4894675ae0d3f263",
+            "web": "1:111924293210:web:1553bc7cb43fb3dbd3f263",
+            "windows": "1:111924293210:web:4e3d25fae0c6348fd3f263"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  }
+}

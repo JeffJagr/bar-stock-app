@@ -1,0 +1,12 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // TODO: Demo-only relaxed rules. Tighten before production.
+    // TODO: Restore role-based access (owners/partners/staff sessions).
+    // TODO: Lock down staffPins reads and staffSessions access.
+    // TODO: Enforce company scoping for all subcollections.
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

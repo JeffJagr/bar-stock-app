@@ -1,0 +1,3827 @@
+﻿import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+// ignore_for_file: library_private_types_in_public_api, unnecessary_underscores, deprecated_member_use, unnecessary_cast, use_build_context_synchronously
+
+part 'router/app_router.dart';
+part 'shared/theme/app_theme.dart';
+part 'shared/utils/formatters.dart';
+part 'shared/widgets/supplier_dropdown.dart';
+
+final activeCompanyIdProvider = StateProvider<String?>((ref) => null);
+final ownerNavIndexProvider = StateProvider<int>((ref) => 0);
+final inventoryViewProvider =
+    StateProvider<InventoryViewMode>((ref) => InventoryViewMode.bar);
+String? _bootstrapCompanyId;
+
+enum InventoryViewMode { bar, warehouse }
+
+class _Product {
+  const _Product({
+    required this.id,
+    required this.name,
+    required this.category,
+    this.threshold,
+    this.supplier,
+    this.supplierId,
+  });
+
+  final String id;
+  final String name;
+  final String category;
+  final num? threshold;
+  final String? supplier;
+  final String? supplierId;
+}
+
+class AddEditSupplierScreen extends ConsumerStatefulWidget {
+  const AddEditSupplierScreen({super.key, this.supplier});
+
+  static const String routeName = '/add-edit-supplier';
+
+  final _Supplier? supplier;
+
+  bool get isEditing => supplier != null;
+
+  @override
+  ConsumerState<AddEditSupplierScreen> createState() =>
+      _AddEditSupplierScreenState();
+}
+
+class _AddEditSupplierScreenState
+    extends ConsumerState<AddEditSupplierScreen> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameController;
+  late final TextEditingController _phoneController;
+  late final TextEditingController _emailController;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController =
+        TextEditingController(text: widget.supplier?.name ?? '');
+    _phoneController =
+        TextEditingController(text: widget.supplier?.phone ?? '');
+    _emailController =
+        TextEditingController(text: widget.supplier?.email ?? '');
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
+    _emailController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final form = _formKey.currentState;
+    if (form == null || !form.validate()) return;
+
+    final companyId = ref.read(activeCompanyIdProvider);
+    if (companyId == null) {
+      _showError('No active company selected.');
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      final firestore = FirebaseFirestore.instance;
+      final suppliersRef = firestore
+          .collection('companies')
+          .doc(companyId)
+          .collection('suppliers');
+
+      final data = {
+        'name': _nameController.text.trim(),
+        'phone': _phoneController.text.trim(),
+        'email': _emailController.text.trim(),
+      };
+
+      if (widget.isEditing) {
+        await suppliersRef.doc(widget.supplier!.id).update(data);
+      } else {
+        await suppliersRef.add(data);
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Supplier saved')),
+      );
+      Navigator.pop(context);
+    } on FirebaseException catch (e) {
+      _showError(e.message ?? 'Failed to save supplier.');
+    } catch (_) {
+      _showError('Failed to save supplier.');
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEditing = widget.isEditing;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isEditing ? 'Edit Supplier' : 'Add Supplier'),
+        actions: [
+          TextButton(
+            onPressed: _isSaving ? null : _save,
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _nameController,
+                decoration: const InputDecoration(
+                  labelText: 'Name',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) {
+                  if ((value ?? '').trim().isEmpty) {
+                    return 'Name is required';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _phoneController,
+                decoration: const InputDecoration(
+                  labelText: 'Phone (optional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _emailController,
+                decoration: const InputDecoration(
+                  labelText: 'Email (optional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton.icon(
+                onPressed: _isSaving ? null : _save,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save),
+                label: Text(_isSaving ? 'Saving...' : 'Save'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _isSaving ? null : () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProductInventory {
+  const _ProductInventory({
+    required this.productId,
+    required this.barQty,
+    required this.warehouseQty,
+    this.thresholdBar,
+    this.thresholdWarehouse,
+  });
+
+  final String productId;
+  final num barQty;
+  final num warehouseQty;
+  final num? thresholdBar;
+  final num? thresholdWarehouse;
+}
+
+class _OrderItem {
+  const _OrderItem({
+    required this.productId,
+    required this.productName,
+    required this.quantity,
+  });
+
+  final String productId;
+  final String productName;
+  final num quantity;
+}
+
+class _Order {
+  const _Order({
+    required this.id,
+    required this.status,
+    required this.createdAt,
+    required this.items,
+    this.createdBy,
+    this.confirmedAt,
+    this.confirmedBy,
+    this.deliveredAt,
+    this.deliveredBy,
+  });
+
+  final String id;
+  final String status; // pending | confirmed | delivered
+  final DateTime? createdAt;
+  final String? createdBy;
+  final DateTime? confirmedAt;
+  final String? confirmedBy;
+  final DateTime? deliveredAt;
+  final String? deliveredBy;
+  final List<_OrderItem> items;
+}
+
+class _ProductWithInventory {
+  const _ProductWithInventory({
+    required this.product,
+    required this.inventory,
+  });
+
+  final _Product product;
+  final _ProductInventory inventory;
+
+  num thresholdForMode(InventoryViewMode mode) {
+    final base = product.threshold ?? 0;
+    if (mode == InventoryViewMode.bar) {
+      return (inventory.thresholdBar ?? base);
+    }
+    return (inventory.thresholdWarehouse ?? base);
+  }
+
+  bool isLow(InventoryViewMode mode) {
+    final threshold = thresholdForMode(mode);
+    if (threshold <= 0) return false;
+    final qty = mode == InventoryViewMode.bar
+        ? inventory.barQty
+        : inventory.warehouseQty;
+    return qty < threshold;
+  }
+}
+
+final productsStreamProvider =
+    StreamProvider.autoDispose.family<List<_Product>, String>((ref, companyId) {
+  return FirebaseFirestore.instance
+      .collection('companies')
+      .doc(companyId)
+      .collection('products')
+      .orderBy('category')
+      .orderBy('name')
+      .snapshots()
+      .map(
+    (snapshot) {
+      return snapshot.docs.map((doc) {
+        final data = doc.data();
+        return _Product(
+          id: doc.id,
+          name: (data['name'] as String?)?.trim() ?? 'Unnamed product',
+          category: (data['category'] as String?)?.trim() ?? 'Uncategorized',
+          threshold: data['threshold'] as num?,
+          supplier: (data['supplier'] as String?)?.trim(),
+          supplierId: (data['supplierId'] as String?)?.trim(),
+        );
+      }).toList();
+    },
+  );
+});
+
+final inventoryStreamProvider = StreamProvider.autoDispose
+    .family<Map<String, _ProductInventory>, String>((ref, companyId) {
+  return FirebaseFirestore.instance
+      .collection('companies')
+      .doc(companyId)
+      .collection('inventory')
+      .snapshots()
+      .map(
+    (snapshot) {
+      final map = <String, _ProductInventory>{};
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        map[doc.id] = _ProductInventory(
+          productId: doc.id,
+          barQty: (data['barQty'] as num?) ?? 0,
+          warehouseQty: (data['warehouseQty'] as num?) ?? 0,
+          thresholdBar: data['thresholdBar'] as num?,
+          thresholdWarehouse: data['thresholdWarehouse'] as num?,
+        );
+      }
+      return map;
+    },
+  );
+});
+
+class _Supplier {
+  const _Supplier({
+    required this.id,
+    required this.name,
+    this.phone,
+    this.email,
+  });
+
+  final String id;
+  final String name;
+  final String? phone;
+  final String? email;
+}
+
+final suppliersStreamProvider =
+    StreamProvider.autoDispose.family<List<_Supplier>, String>((ref, companyId) {
+  return FirebaseFirestore.instance
+      .collection('companies')
+      .doc(companyId)
+      .collection('suppliers')
+      .orderBy('name')
+      .snapshots()
+      .map(
+    (snapshot) {
+      return snapshot.docs.map((doc) {
+        final data = doc.data();
+        return _Supplier(
+          id: doc.id,
+          name: (data['name'] as String?)?.trim() ?? 'Unnamed supplier',
+          phone: (data['phone'] as String?)?.trim(),
+          email: (data['email'] as String?)?.trim(),
+        );
+      }).toList();
+    },
+  );
+});
+
+final staffStreamProvider =
+    StreamProvider.autoDispose.family<List<_StaffUser>, String>((ref, companyId) {
+  return FirebaseFirestore.instance
+      .collection('companies')
+      .doc(companyId)
+      .collection('users')
+      .orderBy('name')
+      .snapshots()
+      .map(
+    (snapshot) {
+      return snapshot.docs.map((doc) {
+        final data = doc.data();
+        return _StaffUser(
+          id: doc.id,
+          name: (data['name'] as String?)?.trim() ?? 'Unnamed',
+          pin: (data['pin'] as String?)?.trim() ?? '',
+          active: (data['active'] as bool?) ?? true,
+        );
+      }).toList();
+    },
+  );
+});
+
+final companyDocStreamProvider =
+    StreamProvider.autoDispose.family<_CompanySummary?, String>((ref, companyId) {
+  return FirebaseFirestore.instance
+      .collection('companies')
+      .doc(companyId)
+      .snapshots()
+      .map((doc) {
+    if (!doc.exists) return null;
+    return _CompanySummary(
+      id: doc.id,
+      name: (doc.data()?['name'] as String?) ?? '',
+      companyCode: doc.data()?['companyCode'] as String?,
+    );
+  });
+});
+
+final ordersStreamProvider =
+    StreamProvider.autoDispose.family<List<_Order>, String>((ref, companyId) {
+  return FirebaseFirestore.instance
+      .collection('companies')
+      .doc(companyId)
+      .collection('orders')
+      .orderBy('createdAt', descending: true)
+      .snapshots()
+      .map(
+    (snapshot) {
+      return snapshot.docs.map((doc) {
+        final data = doc.data();
+        final items = (data['items'] as List<dynamic>? ?? [])
+            .map((item) {
+              final map = item as Map<String, dynamic>? ?? {};
+              return _OrderItem(
+                productId: map['productId'] as String? ?? '',
+                productName: map['productName'] as String? ?? 'Unknown',
+                quantity: (map['quantity'] as num?) ?? 0,
+              );
+            })
+            .where((i) => i.productId.isNotEmpty)
+            .toList();
+
+        return _Order(
+          id: doc.id,
+          status: (data['status'] as String?)?.toLowerCase() ?? 'pending',
+          createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
+          createdBy: data['createdBy'] as String?,
+          confirmedAt: (data['confirmedAt'] as Timestamp?)?.toDate(),
+          confirmedBy: data['confirmedBy'] as String?,
+          deliveredAt: (data['deliveredAt'] as Timestamp?)?.toDate(),
+          deliveredBy: data['deliveredBy'] as String?,
+          items: items,
+        );
+      }).toList();
+    },
+  );
+});
+
+Future<Widget> bootstrapApp() async {
+  final initialRoute = await _determineInitialRoute();
+  final overrides = <Override>[];
+  if (_bootstrapCompanyId != null) {
+    overrides.add(
+      activeCompanyIdProvider.overrideWith(
+        (ref) => _bootstrapCompanyId,
+      ),
+    );
+  }
+
+  return ProviderScope(
+    overrides: overrides,
+    child: SmartBarApp(initialRoute: initialRoute),
+  );
+}
+
+Future<String> _determineInitialRoute() async {
+  final user = FirebaseAuth.instance.currentUser;
+
+  if (user == null) {
+    return RoleSelectionScreen.routeName;
+  }
+
+  if (user.isAnonymous) {
+    await FirebaseAuth.instance.signOut();
+    return RoleSelectionScreen.routeName;
+  }
+
+  try {
+    final companies = await FirebaseFirestore.instance
+        .collection('companies')
+        .where('ownerIds', arrayContains: user.uid)
+        .limit(2)
+        .get();
+    if (companies.docs.length == 1) {
+      _bootstrapCompanyId = companies.docs.first.id;
+      return OwnerHomeScreen.routeName;
+    }
+  } catch (_) {
+    // Fall back to company selection if lookup fails.
+  }
+  return CompanySelectionScreen.routeName;
+}
+
+class SmartBarApp extends StatelessWidget {
+  const SmartBarApp({super.key, required this.initialRoute});
+
+  final String initialRoute;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Smart Bar',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
+      initialRoute: initialRoute,
+      routes: AppRouter.routes,
+    );
+  }
+}
+
+class RoleSelectionScreen extends StatelessWidget {
+  const RoleSelectionScreen({super.key});
+
+  static const String routeName = '/role-selection';
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Choose Role')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24.0),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.local_bar, size: 64, color: Colors.deepPurple),
+                const SizedBox(height: 16),
+                Text(
+                  'Welcome to Smart Bar',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Select how you want to sign in to continue.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 28),
+                ElevatedButton.icon(
+                  onPressed: () => Navigator.pushNamed(
+                    context,
+                    OwnerLoginScreen.routeName,
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    textStyle: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  icon: const Icon(Icons.badge),
+                  label: const Text('Owner / Manager Login'),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  onPressed: () => Navigator.pushNamed(
+                    context,
+                    StaffLoginScreen.routeName,
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    textStyle: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  icon: const Icon(Icons.assignment_ind),
+                  label: const Text('Staff Login'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class CompanySelectionScreen extends ConsumerStatefulWidget {
+  const CompanySelectionScreen({super.key});
+
+  static const String routeName = '/company-selection';
+
+  @override
+  ConsumerState<CompanySelectionScreen> createState() =>
+      _CompanySelectionScreenState();
+}
+
+class _CompanySelectionScreenState
+    extends ConsumerState<CompanySelectionScreen> {
+  late Future<List<_CompanySummary>> _companiesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _companiesFuture = _fetchCompanies();
+  }
+
+  Future<List<_CompanySummary>> _fetchCompanies() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw FirebaseAuthException(
+        code: 'not-signed-in',
+        message: 'You must be signed in to view companies.',
+      );
+    }
+
+    final uid = user.uid;
+    final email = user.email;
+    final firestore = FirebaseFirestore.instance;
+
+    final results = <_CompanySummary>[];
+
+    final ownerSnap = await firestore
+        .collection('companies')
+        .where('ownerIds', arrayContains: uid)
+        .get();
+
+    for (final doc in ownerSnap.docs) {
+      results.add(_CompanySummary.fromDoc(doc));
+    }
+
+    if (email != null && email.isNotEmpty) {
+      final partnerSnap = await firestore
+          .collection('companies')
+          .where('partnerEmails', arrayContains: email)
+          .get();
+      for (final doc in partnerSnap.docs) {
+        final company = _CompanySummary.fromDoc(doc);
+        if (!results.any((c) => c.id == company.id)) {
+          results.add(company);
+        }
+      }
+    }
+
+    return results;
+  }
+
+  void _onSelectCompany(_CompanySummary company) {
+    ref.read(activeCompanyIdProvider.notifier).state = company.id;
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      OwnerHomeScreen.routeName,
+      (_) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Select Company')),
+      body: FutureBuilder<List<_CompanySummary>>(
+        future: _companiesFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error, color: Colors.redAccent, size: 40),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Unable to load companies.\n${snapshot.error}',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _companiesFuture = _fetchCompanies();
+                        });
+                      },
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          final companies = snapshot.data ?? [];
+
+          if (companies.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.store_mall_directory, size: 48),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'No companies found for your account.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.pushNamed(
+                          context,
+                          CompanyCreateScreen.routeName,
+                        );
+                      },
+                      icon: const Icon(Icons.add_business),
+                      label: const Text('Create Company'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return ListView.separated(
+            padding: const EdgeInsets.all(12),
+            itemCount: companies.length + 1,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              if (index == companies.length) {
+                return Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.add_business),
+                    title: const Text('Add Company'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.pushNamed(
+                      context,
+                      CompanyCreateScreen.routeName,
+                    ),
+                  ),
+                );
+              }
+
+              final company = companies[index];
+              return Card(
+                child: ListTile(
+                  leading: const Icon(Icons.business),
+                  title: Text(company.name.isNotEmpty
+                      ? company.name
+                      : 'Untitled Company'),
+                  subtitle: Text('Code: ${company.companyCode ?? 'N/A'}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _onSelectCompany(company),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _CompanySummary {
+  const _CompanySummary({
+    required this.id,
+    required this.name,
+    required this.companyCode,
+  });
+
+  factory _CompanySummary.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final data = doc.data() ?? {};
+    return _CompanySummary(
+      id: doc.id,
+      name: (data['name'] as String?)?.trim() ?? '',
+      companyCode: data['companyCode'] as String?,
+    );
+  }
+
+  final String id;
+  final String name;
+  final String? companyCode;
+}
+
+class _StaffUser {
+  const _StaffUser({
+    required this.id,
+    required this.name,
+    required this.pin,
+    required this.active,
+  });
+
+  final String id;
+  final String name;
+  final String pin;
+  final bool active;
+}
+
+class CompanyCreateScreen extends StatelessWidget {
+  const CompanyCreateScreen({super.key});
+
+  static const String routeName = '/company-create';
+
+  @override
+  Widget build(BuildContext context) {
+    return const _CompanyCreateForm();
+  }
+}
+
+class _CompanyCreateForm extends StatefulWidget {
+  const _CompanyCreateForm();
+
+  @override
+  State<_CompanyCreateForm> createState() => _CompanyCreateFormState();
+}
+
+class _CompanyCreateFormState extends State<_CompanyCreateForm> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
+  bool _isLoading = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  String _generateCompanyCode() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final randomPart = now.toRadixString(36).toUpperCase();
+    return randomPart.substring(randomPart.length - 6).padLeft(6, '0');
+  }
+
+  Future<void> _createCompany() async {
+    final form = _formKey.currentState;
+    if (form == null || !form.validate()) return;
+
+    setState(() => _isLoading = true);
+    try {
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser == null) {
+        _showError('You must be signed in to create a company.');
+        return;
+      }
+
+      final companyName = _nameController.text.trim();
+      final companyCode = _generateCompanyCode();
+
+      final companyRef = await FirebaseFirestore.instance
+          .collection('companies')
+          .add({
+        'name': companyName,
+        'ownerIds': [currentUser.uid],
+        'companyCode': companyCode,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      final companyId = companyRef.id;
+
+      await FirebaseFirestore.instance
+          .collection('staffPins')
+          .doc(companyCode)
+          .set({
+        'companyId': companyId,
+        'name': companyName,
+      });
+
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('members')
+          .doc(currentUser.uid)
+          .set({
+        'role': 'owner',
+        'joinedAt': FieldValue.serverTimestamp(),
+      });
+
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('counters')
+          .doc('default')
+          .set({
+        'nextOrderNumber': 1,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Company created successfully')),
+      );
+
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        CompanySelectionScreen.routeName,
+        (_) => false,
+      );
+    } on FirebaseException catch (e) {
+      _showError(e.message ?? 'Failed to create company. Please try again.');
+    } catch (_) {
+      _showError('Failed to create company. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Error'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Create Company')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Create your company',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'This will generate a company code for staff to log in.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 24),
+                  TextFormField(
+                    controller: _nameController,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Company Name',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      if ((value ?? '').trim().isEmpty) {
+                        return 'Company name is required';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    onPressed: _isLoading ? null : _createCompany,
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Create Company'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class OwnerLoginScreen extends StatefulWidget {
+  const OwnerLoginScreen({super.key});
+
+  static const String routeName = '/owner-login';
+
+  @override
+  State<OwnerLoginScreen> createState() => _OwnerLoginScreenState();
+}
+
+class _OwnerLoginScreenState extends State<OwnerLoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  bool _isLoading = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _signIn() async {
+    final form = _formKey.currentState;
+    if (form == null || !form.validate()) return;
+    setState(() => _isLoading = true);
+    try {
+      await FirebaseAuth.instance.signInWithEmailAndPassword(
+        email: _emailController.text.trim(),
+        password: _passwordController.text.trim(),
+      );
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        CompanySelectionScreen.routeName,
+        (_) => false,
+      );
+    } on FirebaseAuthException catch (e) {
+      _showError(e.message ?? 'Failed to sign in. Please try again.');
+    } catch (_) {
+      _showError('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Owner / Manager Login')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Welcome back',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Log in to manage your venue.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 24),
+                  TextFormField(
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const [AutofillHints.email],
+                    decoration: const InputDecoration(
+                      labelText: 'Email',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      final email = value?.trim() ?? '';
+                      if (email.isEmpty) {
+                        return 'Email is required';
+                      }
+                      final emailRegex = RegExp(r'^[^@]+@[^@]+\.[^@]+$');
+                      if (!emailRegex.hasMatch(email)) {
+                        return 'Enter a valid email';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _passwordController,
+                    obscureText: true,
+                    autofillHints: const [AutofillHints.password],
+                    decoration: const InputDecoration(
+                      labelText: 'Password',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      if ((value ?? '').isEmpty) {
+                        return 'Password is required';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    onPressed: _isLoading ? null : _signIn,
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Login'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: _isLoading
+                        ? null
+                        : () => Navigator.pushNamed(
+                              context,
+                              OwnerSignUpScreen.routeName,
+                            ),
+                    child: const Text('No account? Sign up'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class OwnerSignUpScreen extends StatelessWidget {
+  const OwnerSignUpScreen({super.key});
+
+  static const String routeName = '/owner-sign-up';
+
+  @override
+  Widget build(BuildContext context) {
+    return const _OwnerSignUpForm();
+  }
+}
+
+class _OwnerSignUpForm extends StatefulWidget {
+  const _OwnerSignUpForm();
+
+  @override
+  State<_OwnerSignUpForm> createState() => _OwnerSignUpFormState();
+}
+
+class _OwnerSignUpFormState extends State<_OwnerSignUpForm> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  bool _isLoading = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    _confirmPasswordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _signUp() async {
+    final form = _formKey.currentState;
+    if (form == null || !form.validate()) return;
+    setState(() => _isLoading = true);
+    try {
+      final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        email: _emailController.text.trim(),
+        password: _passwordController.text.trim(),
+      );
+
+      final user = cred.user;
+      if (user != null) {
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+          'email': user.email,
+          'name': _nameController.text.trim().isEmpty
+              ? null
+              : _nameController.text.trim(),
+          'role': 'owner',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        CompanyCreateScreen.routeName,
+        (_) => false,
+      );
+    } on FirebaseAuthException catch (e) {
+      _showError(e.message ?? 'Failed to sign up. Please try again.');
+    } catch (_) {
+      _showError('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Owner / Manager Sign Up')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Create your account',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Sign up to manage your venue.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 24),
+                  TextFormField(
+                    controller: _nameController,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Name (optional)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const [AutofillHints.email],
+                    decoration: const InputDecoration(
+                      labelText: 'Email',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      final email = value?.trim() ?? '';
+                      if (email.isEmpty) {
+                        return 'Email is required';
+                      }
+                      final emailRegex = RegExp(r'^[^@]+@[^@]+\.[^@]+$');
+                      if (!emailRegex.hasMatch(email)) {
+                        return 'Enter a valid email';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _passwordController,
+                    obscureText: true,
+                    autofillHints: const [AutofillHints.newPassword],
+                    decoration: const InputDecoration(
+                      labelText: 'Password',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      final pwd = value ?? '';
+                      if (pwd.isEmpty) {
+                        return 'Password is required';
+                      }
+                      if (pwd.length < 6) {
+                        return 'Password must be at least 6 characters';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _confirmPasswordController,
+                    obscureText: true,
+                    autofillHints: const [AutofillHints.password],
+                    decoration: const InputDecoration(
+                      labelText: 'Confirm Password',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      if ((value ?? '').isEmpty) {
+                        return 'Please confirm your password';
+                      }
+                      if (value != _passwordController.text) {
+                        return 'Passwords do not match';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    onPressed: _isLoading ? null : _signUp,
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Sign Up'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: _isLoading
+                        ? null
+                        : () => Navigator.pushReplacementNamed(
+                              context,
+                              OwnerLoginScreen.routeName,
+                            ),
+                    child: const Text('Already have an account? Log in'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class StaffLoginScreen extends StatelessWidget {
+  const StaffLoginScreen({super.key});
+
+  static const String routeName = '/staff-login';
+
+  @override
+  Widget build(BuildContext context) {
+    return const _StaffLoginForm();
+  }
+}
+
+class _StaffLoginForm extends StatefulWidget {
+  const _StaffLoginForm();
+
+  @override
+  State<_StaffLoginForm> createState() => _StaffLoginFormState();
+}
+
+class _StaffLoginFormState extends State<_StaffLoginForm> {
+  final _formKey = GlobalKey<FormState>();
+  final _companyCodeController = TextEditingController();
+  final _pinController = TextEditingController();
+  bool _isLoading = false;
+
+  @override
+  void dispose() {
+    _companyCodeController.dispose();
+    _pinController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _login() async {
+    final form = _formKey.currentState;
+    if (form == null || !form.validate()) return;
+
+    setState(() => _isLoading = true);
+    try {
+      final code = _companyCodeController.text.trim();
+      final pin = _pinController.text.trim();
+
+      final pinDoc = await FirebaseFirestore.instance
+          .collection('staffPins')
+          .doc(code)
+          .get();
+
+      if (!pinDoc.exists) {
+        _showError('Invalid company code');
+        return;
+      }
+
+      final companyId = pinDoc.data()?['companyId'] as String?;
+      if (companyId == null || companyId.isEmpty) {
+        _showError('Invalid company code');
+        return;
+      }
+
+      final staffQuery = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('users')
+          .where('pin', isEqualTo: pin)
+          .limit(1)
+          .get();
+
+      if (staffQuery.docs.isEmpty) {
+        _showError('Invalid PIN');
+        return;
+      }
+
+      final staffDoc = staffQuery.docs.first;
+      final staffUserId = staffDoc.id;
+
+      final cred = await FirebaseAuth.instance.signInAnonymously();
+      final uid = cred.user?.uid;
+      if (uid == null) {
+        _showError('Unable to start session. Please try again.');
+        return;
+      }
+
+      await FirebaseFirestore.instance
+          .collection('staffSessions')
+          .doc(uid)
+          .set({
+        'companyId': companyId,
+        'staffUserId': staffUserId,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        StaffHomeScreen.routeName,
+        (_) => false,
+      );
+    } on FirebaseException catch (e) {
+      _showError(e.message ?? 'Something went wrong. Please try again.');
+    } catch (_) {
+      _showError('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Staff Login')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Staff Access',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Enter your company code and PIN to continue.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 24),
+                  TextFormField(
+                    controller: _companyCodeController,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Company Code',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      if ((value ?? '').trim().isEmpty) {
+                        return 'Company code is required';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _pinController,
+                    keyboardType: TextInputType.number,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'PIN',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      if ((value ?? '').trim().isEmpty) {
+                        return 'PIN is required';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    onPressed: _isLoading ? null : _login,
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Login'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class OwnerHomeScreen extends StatelessWidget {
+  const OwnerHomeScreen({super.key});
+
+  static const String routeName = '/owner-home';
+
+  @override
+  Widget build(BuildContext context) {
+    return const _OwnerHomeShell();
+  }
+}
+
+class StaffHomeScreen extends StatelessWidget {
+  const StaffHomeScreen({super.key});
+
+  static const String routeName = '/staff-home';
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Staff Home')),
+      body: const Center(
+        child: Text('Staff view goes here'),
+      ),
+    );
+  }
+}
+
+class StaffListScreen extends ConsumerWidget {
+  const StaffListScreen({super.key});
+
+  static const String routeName = '/staff-list';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final companyId = ref.watch(activeCompanyIdProvider);
+    if (companyId == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Staff')),
+        body: const Center(child: Text('Select a company first.')),
+      );
+    }
+
+    final staffAsync = ref.watch(staffStreamProvider(companyId));
+    final companyAsync = ref.watch(companyDocStreamProvider(companyId));
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Staff')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12.0),
+            child: companyAsync.maybeWhen(
+              data: (c) => Card(
+                child: ListTile(
+                  leading: const Icon(Icons.qr_code_2),
+                  title: const Text('Company Code'),
+                  subtitle: Text(c?.companyCode ?? 'Unavailable'),
+                ),
+              ),
+              orElse: () => const SizedBox.shrink(),
+            ),
+          ),
+          Expanded(
+            child: staffAsync.when(
+              data: (staff) {
+                if (staff.isEmpty) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24.0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.people_outline, size: 48),
+                          const SizedBox(height: 12),
+                          const Text('No staff yet. Add your first staff member.'),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+                return ListView.separated(
+                  padding: const EdgeInsets.only(bottom: 80),
+                  itemCount: staff.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final user = staff[index];
+                    return Dismissible(
+                      key: ValueKey(user.id),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        color: Colors.redAccent,
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: const Icon(Icons.delete, color: Colors.white),
+                      ),
+                      confirmDismiss: (_) async {
+                        return await showDialog<bool>(
+                              context: context,
+                              builder: (context) => AlertDialog(
+                                title: const Text('Remove staff?'),
+                                content: Text(
+                                  'Are you sure you want to remove ${user.name}? This will revoke their access.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(context, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(context, true),
+                                    child: const Text('Remove'),
+                                  ),
+                                ],
+                              ),
+                            ) ??
+                            false;
+                      },
+                      onDismissed: (_) async {
+                        await FirebaseFirestore.instance
+                            .collection('companies')
+                            .doc(companyId)
+                            .collection('users')
+                            .doc(user.id)
+                            .delete();
+                      },
+                      child: ListTile(
+                        leading: const Icon(Icons.person),
+                        title: Text(user.name),
+                        subtitle: Text('PIN: ${user.pin}'),
+                        trailing: const Icon(Icons.chevron_right),
+                      ),
+                    );
+                  },
+                );
+              },
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (e, _) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.error_outline,
+                          color: Colors.redAccent, size: 40),
+                      const SizedBox(height: 12),
+                      Text('Failed to load staff.\n$e'),
+                      const SizedBox(height: 12),
+                      ElevatedButton.icon(
+                        onPressed: () => ref.refresh(staffStreamProvider(companyId)),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const AddStaffScreen(),
+          ),
+        ),
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
+class AddStaffScreen extends ConsumerStatefulWidget {
+  const AddStaffScreen({super.key});
+
+  static const String routeName = '/add-staff';
+
+  @override
+  ConsumerState<AddStaffScreen> createState() => _AddStaffScreenState();
+}
+
+class _AddStaffScreenState extends ConsumerState<AddStaffScreen> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameController;
+  late final TextEditingController _pinController;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController();
+    _pinController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _pinController.dispose();
+    super.dispose();
+  }
+
+  void _generatePin() {
+    final rnd = (1000 + (DateTime.now().millisecondsSinceEpoch % 9000)).toString();
+    setState(() {
+      _pinController.text = rnd;
+    });
+  }
+
+  Future<void> _save() async {
+    final form = _formKey.currentState;
+    if (form == null || !form.validate()) return;
+
+    final companyId = ref.read(activeCompanyIdProvider);
+    if (companyId == null) {
+      _showError('No active company selected.');
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      final name = _nameController.text.trim();
+      final pin = _pinController.text.trim();
+
+      // Check uniqueness
+      final existing = await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('users')
+          .where('pin', isEqualTo: pin)
+          .limit(1)
+          .get();
+      if (existing.docs.isNotEmpty) {
+        _showError('PIN already in use. Choose another.');
+        setState(() => _isSaving = false);
+        return;
+      }
+
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('users')
+          .add({
+        'name': name,
+        'pin': pin,
+        'active': true,
+      });
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Staff member added. Share code + PIN ($pin).')),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      _showError('Failed to add staff: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Add Staff')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _nameController,
+                decoration: const InputDecoration(
+                  labelText: 'Employee Name',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) {
+                  if ((value ?? '').trim().isEmpty) {
+                    return 'Name is required';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _pinController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'PIN (4 digits)',
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (value) {
+                        final v = value?.trim() ?? '';
+                        if (v.isEmpty) return 'PIN is required';
+                        if (!RegExp(r'^\\d{4}$').hasMatch(v)) {
+                          return 'Enter a 4-digit PIN';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  ElevatedButton(
+                    onPressed: _generatePin,
+                    child: const Text('Generate'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton.icon(
+                onPressed: _isSaving ? null : _save,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save),
+                label: Text(_isSaving ? 'Saving...' : 'Save'),
+              ),
+              TextButton(
+                onPressed: _isSaving ? null : () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OwnerHomeShell extends ConsumerWidget {
+  const _OwnerHomeShell();
+
+  static const _pages = [
+    InventoryScreen(),
+    OrdersScreen(),
+    NotesScreen(),
+    SuppliersScreen(),
+    SettingsScreen(),
+  ];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final currentIndex = ref.watch(ownerNavIndexProvider);
+    final companyId = ref.watch(activeCompanyIdProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(companyId ?? 'Owner Home'),
+        actions: [
+          IconButton(
+            onPressed: () async {
+              await FirebaseAuth.instance.signOut();
+              if (!context.mounted) return;
+              Navigator.pushNamedAndRemoveUntil(
+                context,
+                RoleSelectionScreen.routeName,
+                (_) => false,
+              );
+            },
+            icon: const Icon(Icons.logout),
+          ),
+        ],
+      ),
+      body: IndexedStack(
+        index: currentIndex,
+        children: _pages,
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: currentIndex,
+        onDestinationSelected: (index) =>
+            ref.read(ownerNavIndexProvider.notifier).state = index,
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.inventory_2_outlined),
+            selectedIcon: Icon(Icons.inventory),
+            label: 'Inventory',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined),
+            selectedIcon: Icon(Icons.receipt_long),
+            label: 'Orders',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.note_outlined),
+            selectedIcon: Icon(Icons.note),
+            label: 'Notes',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.store_mall_directory_outlined),
+            selectedIcon: Icon(Icons.store),
+            label: 'Suppliers',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class InventoryScreen extends ConsumerWidget {
+  const InventoryScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final companyId = ref.watch(activeCompanyIdProvider);
+    if (companyId == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.info_outline, size: 48),
+            const SizedBox(height: 12),
+            const Text('Select a company to view inventory'),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: () => Navigator.pushNamed(
+                context,
+                CompanySelectionScreen.routeName,
+              ),
+              child: const Text('Choose Company'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final viewMode = ref.watch(inventoryViewProvider);
+    final productsAsync = ref.watch(productsStreamProvider(companyId));
+    final inventoryAsync = ref.watch(inventoryStreamProvider(companyId));
+
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Inventory',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  SegmentedButton<InventoryViewMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: InventoryViewMode.bar,
+                        icon: Icon(Icons.local_bar_outlined),
+                        label: Text('Bar'),
+                      ),
+                      ButtonSegment(
+                        value: InventoryViewMode.warehouse,
+                        icon: Icon(Icons.warehouse_outlined),
+                        label: Text('Warehouse'),
+                      ),
+                    ],
+                    selected: {viewMode},
+                    onSelectionChanged: (selection) => ref
+                        .read(inventoryViewProvider.notifier)
+                        .state = selection.first,
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: productsAsync.when(
+                data: (products) {
+                  return inventoryAsync.when(
+                    data: (inventoryMap) {
+                      final merged = products.map((product) {
+                        final inv =
+                            inventoryMap[product.id] ??
+                            _ProductInventory(
+                              productId: product.id,
+                              barQty: 0,
+                              warehouseQty: 0,
+                              thresholdBar: product.threshold,
+                              thresholdWarehouse: product.threshold,
+                            );
+                        return _ProductWithInventory(
+                          product: product,
+                          inventory: inv,
+                        );
+                      }).toList()
+                        ..sort((a, b) {
+                          final cat = a.product.category.compareTo(b.product.category);
+                          if (cat != 0) return cat;
+                          return a.product.name.compareTo(b.product.name);
+                        });
+
+                      if (merged.isEmpty) {
+                        return const Center(
+                          child: Text('No products found. Add your first product.'),
+                        );
+                      }
+
+                      final tiles = <Widget>[];
+                      String? currentCategory;
+                      for (final item in merged) {
+                        if (currentCategory != item.product.category) {
+                          currentCategory = item.product.category;
+                          tiles.add(
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                              child: Text(
+                                currentCategory,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                            ),
+                          );
+                        }
+                        tiles.add(_InventoryTile(
+                          item: item,
+                          viewMode: viewMode,
+                          onRestock: () => _restockFromWarehouse(
+                            context,
+                            ref,
+                            companyId,
+                            item,
+                          ),
+                          onOrder: () => _showPending(context, 'Order'),
+                        ));
+                      }
+
+                      return ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 80),
+                        itemCount: tiles.length,
+                        itemBuilder: (context, index) => tiles[index],
+                      );
+                    },
+                    loading: () => const Center(child: CircularProgressIndicator()),
+                    error: (e, _) => _InventoryError(
+                      message: e.toString(),
+                      onRetry: () => ref.refresh(inventoryStreamProvider(companyId)),
+                    ),
+                  );
+                },
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (e, _) => _InventoryError(
+                  message: e.toString(),
+                  onRetry: () => ref.refresh(productsStreamProvider(companyId)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const AddEditProductScreen(),
+          ),
+        ),
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+
+  void _showPending(BuildContext context, String action) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$action action coming soon')),
+    );
+  }
+
+  Future<void> _restockFromWarehouse(
+    BuildContext context,
+    WidgetRef ref,
+    String companyId,
+    _ProductWithInventory item,
+  ) async {
+    final qty = await _promptRestockQuantity(context, item);
+    if (qty == null) return;
+
+    try {
+      final inventoryDoc = FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('inventory')
+          .doc(item.product.id);
+
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final snapshot = await transaction.get(inventoryDoc);
+        final data = snapshot.data();
+        final currentBar = (data?['barQty'] as num?) ?? 0;
+        final currentWarehouse = (data?['warehouseQty'] as num?) ?? 0;
+
+        if (qty > currentWarehouse) {
+          throw Exception('Insufficient warehouse stock.');
+        }
+
+        transaction.update(inventoryDoc, {
+          'barQty': currentBar + qty,
+          'warehouseQty': currentWarehouse - qty,
+        });
+      });
+
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Restock completed')),
+      );
+    } on FirebaseException catch (e) {
+      _showError(context, e.message ?? 'Failed to restock. Please try again.');
+    } catch (_) {
+      _showError(context, 'Failed to restock. Please try again.');
+    }
+  }
+
+  Future<num?> _promptRestockQuantity(
+    BuildContext context,
+    _ProductWithInventory item,
+  ) async {
+    final controller = TextEditingController();
+    return showDialog<num?>(
+      context: context,
+      builder: (dialogContext) {
+        String? errorText;
+        return StatefulBuilder(
+          builder: (context, setState) {
+            return AlertDialog(
+              title: Text('Restock ${item.product.name}'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Bar: ${item.inventory.barQty} | Warehouse: ${item.inventory.warehouseQty}',
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: controller,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'Quantity to move',
+                      errorText: errorText,
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: () {
+                    final value = num.tryParse(controller.text.trim());
+                    if (value == null || value <= 0) {
+                      setState(() => errorText = 'Enter a positive number');
+                      return;
+                    }
+                    if (value > item.inventory.warehouseQty) {
+                      setState(
+                        () =>
+                            errorText = 'Cannot exceed warehouse quantity',
+                      );
+                      return;
+                    }
+                    Navigator.pop<num?>(dialogContext, value);
+                  },
+                  child: const Text('Confirm'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showError(BuildContext context, String message) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+}
+
+class _InventoryTile extends StatelessWidget {
+  const _InventoryTile({
+    required this.item,
+    required this.viewMode,
+    required this.onRestock,
+    required this.onOrder,
+  });
+
+  final _ProductWithInventory item;
+  final InventoryViewMode viewMode;
+  final VoidCallback onRestock;
+  final VoidCallback onOrder;
+
+  @override
+  Widget build(BuildContext context) {
+    final barQty = item.inventory.barQty;
+    final warehouseQty = item.inventory.warehouseQty;
+    final isBarView = viewMode == InventoryViewMode.bar;
+    final mainQty = isBarView ? barQty : warehouseQty;
+    final secondaryQty = isBarView ? warehouseQty : barQty;
+
+    final mainLabel = isBarView ? 'Bar' : 'Warehouse';
+    final secondaryLabel = isBarView ? 'Wh' : 'Bar';
+
+    final isLow = item.isLow(viewMode);
+
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          Icons.local_drink,
+          color: isLow ? Colors.redAccent : null,
+        ),
+        title: Text(item.product.name),
+        subtitle: Text(
+          '$mainLabel: $mainQty â€¢ $secondaryLabel: $secondaryQty',
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isLow)
+              const Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
+            const SizedBox(width: 8),
+            if (isBarView)
+              IconButton(
+                tooltip: 'Restock from warehouse',
+                onPressed: onRestock,
+                icon: const Icon(Icons.download),
+              )
+            else
+              IconButton(
+                tooltip: 'Create supplier order',
+                onPressed: onOrder,
+                icon: const Icon(Icons.add_shopping_cart),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InventoryError extends StatelessWidget {
+  const _InventoryError({
+    required this.message,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, color: Colors.redAccent, size: 40),
+            const SizedBox(height: 12),
+            Text(
+              'Could not load inventory.\n$message',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class OrdersScreen extends ConsumerWidget {
+  const OrdersScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final companyId = ref.watch(activeCompanyIdProvider);
+    if (companyId == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.info_outline, size: 48),
+            const SizedBox(height: 12),
+            const Text('Select a company to view orders'),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: () => Navigator.pushNamed(
+                context,
+                CompanySelectionScreen.routeName,
+              ),
+              child: const Text('Choose Company'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final ordersAsync = ref.watch(ordersStreamProvider(companyId));
+
+    return Scaffold(
+      body: SafeArea(
+        child: ordersAsync.when(
+          data: (orders) {
+            if (orders.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.inventory_2, size: 48),
+                      const SizedBox(height: 12),
+                      const Text('No orders yet. Create a new order.'),
+                      const SizedBox(height: 12),
+                      ElevatedButton.icon(
+                        onPressed: () => Navigator.pushNamed(
+                          context,
+                          OrderCreateScreen.routeName,
+                        ),
+                        icon: const Icon(Icons.add),
+                        label: const Text('New Order'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final pendingConfirmed = orders
+                .where((o) => o.status == 'pending' || o.status == 'confirmed')
+                .toList();
+            final delivered =
+                orders.where((o) => o.status == 'delivered').toList();
+
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 80),
+              children: [
+                if (pendingConfirmed.isNotEmpty)
+                  ...pendingConfirmed.map(
+                    (order) => _OrderTile(
+                      order: order,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => OrderDetailScreen(orderId: order.id),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (delivered.isNotEmpty) ...[
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                    child: Text(
+                      'Delivered',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  ...delivered.map(
+                    (order) => _OrderTile(
+                      order: order,
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => OrderDetailScreen(orderId: order.id),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline,
+                      color: Colors.redAccent, size: 40),
+                  const SizedBox(height: 12),
+                  Text('Failed to load orders.\n$e'),
+                  const SizedBox(height: 12),
+                  ElevatedButton.icon(
+                    onPressed: () => ref.refresh(ordersStreamProvider(companyId)),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => Navigator.pushNamed(
+          context,
+          OrderCreateScreen.routeName,
+        ),
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
+class _OrderTile extends StatelessWidget {
+  const _OrderTile({
+    required this.order,
+    required this.onTap,
+  });
+
+  final _Order order;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final statusColor = _statusColor(order.status);
+    final created =
+        order.createdAt != null ? _formatDate(order.createdAt!) : 'Unknown date';
+    final itemSummary = order.items.isEmpty
+        ? 'No items'
+        : '${order.items.length} item${order.items.length == 1 ? '' : 's'}';
+
+    return Card(
+      child: ListTile(
+        onTap: onTap,
+        leading: CircleAvatar(
+          backgroundColor: statusColor.withOpacity(0.15),
+          child: Icon(
+            Icons.local_shipping,
+            color: statusColor,
+          ),
+        ),
+        title: Text('Order ${order.id}'),
+                  subtitle: Text('$created | $itemSummary'),
+        trailing: Chip(
+          label: Text(order.status.toUpperCase()),
+          backgroundColor: statusColor.withOpacity(0.15),
+          labelStyle: TextStyle(color: statusColor),
+        ),
+      ),
+    );
+  }
+}
+
+class NotesScreen extends ConsumerWidget {
+  const NotesScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final companyId = ref.watch(activeCompanyIdProvider);
+    return Center(
+      child: Text('Notes for ${companyId ?? 'no company selected'}'),
+    );
+  }
+}
+
+class SuppliersScreen extends ConsumerWidget {
+  const SuppliersScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final companyId = ref.watch(activeCompanyIdProvider);
+    if (companyId == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.info_outline, size: 48),
+            const SizedBox(height: 12),
+            const Text('Select a company to view suppliers'),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: () => Navigator.pushNamed(
+                context,
+                CompanySelectionScreen.routeName,
+              ),
+              child: const Text('Choose Company'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final suppliersAsync = ref.watch(suppliersStreamProvider(companyId));
+
+    return Scaffold(
+      body: suppliersAsync.when(
+        data: (suppliers) {
+          if (suppliers.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.store_mall_directory_outlined, size: 48),
+                    const SizedBox(height: 12),
+                    const Text('No suppliers yet. Add your first supplier.'),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const AddEditSupplierScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add Supplier'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return ListView.separated(
+            padding: const EdgeInsets.only(bottom: 80),
+            itemCount: suppliers.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final supplier = suppliers[index];
+              return Dismissible(
+                key: ValueKey(supplier.id),
+                direction: DismissDirection.endToStart,
+                background: Container(
+                  color: Colors.redAccent,
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: const Icon(Icons.delete, color: Colors.white),
+                ),
+                confirmDismiss: (_) async {
+                  return await showDialog<bool>(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: const Text('Delete supplier?'),
+                          content: Text(
+                            'Are you sure you want to delete ${supplier.name}?',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context, false),
+                              child: const Text('Cancel'),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.pop(context, true),
+                              child: const Text('Delete'),
+                            ),
+                          ],
+                        ),
+                      ) ??
+                      false;
+                },
+                onDismissed: (_) async {
+                  await FirebaseFirestore.instance
+                      .collection('companies')
+                      .doc(companyId)
+                      .collection('suppliers')
+                      .doc(supplier.id)
+                      .delete();
+                },
+                child: ListTile(
+                  leading: const Icon(Icons.store),
+                  title: Text(supplier.name),
+                  subtitle: Text(
+                    [
+                      if (supplier.phone?.isNotEmpty == true) supplier.phone!,
+                      if (supplier.email?.isNotEmpty == true) supplier.email!,
+                    ].join(' • '),
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => AddEditSupplierScreen(
+                          supplier: supplier,
+                        ),
+                      ),
+                    );
+                  },
+                  trailing: IconButton(
+                    icon: const Icon(Icons.edit),
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AddEditSupplierScreen(
+                            supplier: supplier,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline, color: Colors.redAccent, size: 40),
+                const SizedBox(height: 12),
+                Text('Failed to load suppliers.\n$e'),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  onPressed: () => ref.refresh(suppliersStreamProvider(companyId)),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const AddEditSupplierScreen(),
+            ),
+          );
+        },
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final companyId = ref.watch(activeCompanyIdProvider);
+    if (companyId == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.info_outline, size: 48),
+            const SizedBox(height: 12),
+            const Text('Select a company to view settings'),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: () => Navigator.pushNamed(
+                context,
+                CompanySelectionScreen.routeName,
+              ),
+              child: const Text('Choose Company'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final companyAsync = ref.watch(companyDocStreamProvider(companyId));
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          companyAsync.maybeWhen(
+            data: (company) {
+              final code = company?.companyCode ?? 'Unavailable';
+              final name = company?.name ?? 'Company';
+              return Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.apartment),
+                      title: Text(name),
+                      subtitle: const Text('Tap to rename'),
+                      trailing: const Icon(Icons.edit),
+                      onTap: () => _renameCompany(context, companyId, name),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.qr_code),
+                      title: const Text('Company Code'),
+                      subtitle: Text(code),
+                    ),
+                  ],
+                ),
+              );
+            },
+            orElse: () => const SizedBox.shrink(),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.people),
+              title: const Text('Manage Staff'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.pushNamed(
+                context,
+                StaffListScreen.routeName,
+              ),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.group_add_outlined),
+              title: const Text('Invite Partner / Co-owner'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _invitePartner(context, companyId),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.subscriptions_outlined),
+              title: const Text('Subscription'),
+              subtitle: companyAsync.maybeWhen(
+                data: (company) {
+                  final active = (company?.companyCode != null) &&
+                      ((company?.companyCode ?? '').isNotEmpty); // placeholder
+                  final statusText =
+                      active ? 'Active' : 'Free tier (not subscribed)';
+                  return Text(statusText);
+                },
+                orElse: () => const Text('Loading...'),
+              ),
+              trailing: ElevatedButton(
+                onPressed: () => _handleSubscription(context),
+                child: const Text('Manage'),
+              ),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.logout),
+              title: const Text('Logout'),
+              onTap: () async {
+                await FirebaseAuth.instance.signOut();
+                if (!context.mounted) return;
+                Navigator.pushNamedAndRemoveUntil(
+                  context,
+                  RoleSelectionScreen.routeName,
+                  (_) => false,
+                );
+              },
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.delete_forever, color: Colors.redAccent),
+              title: const Text('Delete Company'),
+              subtitle: const Text('This action is irreversible'),
+              onTap: () {
+                showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('Delete Company'),
+                    content: const Text(
+                      'Deletion is not enabled yet. Contact support to proceed.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('OK'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _renameCompany(
+    BuildContext context,
+    String companyId,
+    String currentName,
+  ) async {
+    final controller = TextEditingController(text: currentName);
+    final newName = await showDialog<String?>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Rename Company'),
+          content: TextField(
+            controller: controller,
+            decoration: const InputDecoration(
+              labelText: 'Company Name',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, controller.text.trim()),
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    );
+    if (newName == null || newName.isEmpty) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .update({'name': newName});
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Company renamed')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to rename: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _invitePartner(
+    BuildContext context,
+    String companyId,
+  ) async {
+    final controller = TextEditingController();
+    final email = await showDialog<String?>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Invite Partner / Co-owner'),
+          content: TextField(
+            controller: controller,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Partner email',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, controller.text.trim()),
+              child: const Text('Send'),
+            ),
+          ],
+        );
+      },
+    );
+    if (email == null || email.isEmpty) return;
+    final normalized = email.toLowerCase();
+    try {
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .update({
+        'partnerEmails': FieldValue.arrayUnion([normalized]),
+      });
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Invitation noted. Have $normalized sign up with this email to join.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to invite: $e')),
+        );
+      }
+    }
+  }
+
+  void _handleSubscription(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Subscription management coming soon')),
+    );
+  }
+}
+
+class AddEditProductScreen extends ConsumerStatefulWidget {
+  const AddEditProductScreen({
+    super.key,
+    this.product,
+    this.inventory,
+  });
+
+  static const String routeName = '/add-edit-product';
+
+  final _Product? product;
+  final _ProductInventory? inventory;
+
+  bool get isEditing => product != null;
+
+  @override
+  ConsumerState<AddEditProductScreen> createState() =>
+      _AddEditProductScreenState();
+}
+
+class _AddEditProductScreenState extends ConsumerState<AddEditProductScreen> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameController;
+  late final TextEditingController _categoryController;
+  late final TextEditingController _barQtyController;
+  late final TextEditingController _warehouseQtyController;
+  late final TextEditingController _barThresholdController;
+  late final TextEditingController _warehouseThresholdController;
+  String? _selectedSupplierId;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController =
+        TextEditingController(text: widget.product?.name ?? '');
+    _categoryController =
+        TextEditingController(text: widget.product?.category ?? '');
+    _barQtyController = TextEditingController(
+      text: widget.inventory?.barQty.toString() ?? '0',
+    );
+    _warehouseQtyController = TextEditingController(
+      text: widget.inventory?.warehouseQty.toString() ?? '0',
+    );
+    _barThresholdController = TextEditingController(
+      text: (widget.inventory?.thresholdBar ??
+              widget.product?.threshold ??
+              0)
+          .toString(),
+    );
+    _warehouseThresholdController = TextEditingController(
+      text: (widget.inventory?.thresholdWarehouse ??
+              widget.product?.threshold ??
+              0)
+          .toString(),
+    );
+    _selectedSupplierId = widget.product?.supplierId;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _categoryController.dispose();
+    _barQtyController.dispose();
+    _warehouseQtyController.dispose();
+    _barThresholdController.dispose();
+    _warehouseThresholdController.dispose();
+    super.dispose();
+  }
+
+  num _parseNum(String value, {num fallback = 0}) {
+    return num.tryParse(value.trim()) ?? fallback;
+  }
+
+  Future<void> _save() async {
+    final form = _formKey.currentState;
+    if (form == null || !form.validate()) return;
+
+    final companyId = ref.read(activeCompanyIdProvider);
+    if (companyId == null) {
+      _showError('No active company selected.');
+      return;
+    }
+
+    setState(() => _isSaving = true);
+
+    try {
+      final firestore = FirebaseFirestore.instance;
+      final batch = firestore.batch();
+
+      final name = _nameController.text.trim();
+      final category = _categoryController.text.trim();
+      final barQty = _parseNum(_barQtyController.text);
+      final warehouseQty = _parseNum(_warehouseQtyController.text);
+      final thresholdBar = _parseNum(_barThresholdController.text);
+      final thresholdWarehouse = _parseNum(_warehouseThresholdController.text);
+
+      final productsRef =
+          firestore.collection('companies').doc(companyId).collection('products');
+      final inventoryRef =
+          firestore.collection('companies').doc(companyId).collection('inventory');
+
+      final isEditing = widget.isEditing;
+      final productId =
+          isEditing ? widget.product!.id : productsRef.doc().id;
+
+      final productDoc = productsRef.doc(productId);
+      final inventoryDoc = inventoryRef.doc(productId);
+
+      final productData = {
+        'name': name,
+        'category': category.isEmpty ? 'Uncategorized' : category,
+        'supplier': null,
+        'supplierId': _selectedSupplierId,
+        'threshold': thresholdBar, // legacy/general threshold
+      };
+
+      final inventoryData = {
+        'barQty': barQty,
+        'warehouseQty': warehouseQty,
+        'thresholdBar': thresholdBar,
+        'thresholdWarehouse': thresholdWarehouse,
+      };
+
+      if (isEditing) {
+        batch.update(productDoc, productData);
+        batch.update(inventoryDoc, inventoryData);
+      } else {
+        batch.set(productDoc, productData);
+        batch.set(inventoryDoc, inventoryData);
+      }
+
+      await batch.commit();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Product saved')),
+      );
+      Navigator.pop(context);
+    } on FirebaseException catch (e) {
+      _showError(e.message ?? 'Failed to save product.');
+    } catch (_) {
+      _showError('Failed to save product.');
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEditing = widget.isEditing;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isEditing ? 'Edit Product' : 'Add Product'),
+        actions: [
+          TextButton(
+            onPressed: _isSaving ? null : _save,
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _nameController,
+                decoration: const InputDecoration(
+                  labelText: 'Name',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) {
+                  if ((value ?? '').trim().isEmpty) {
+                    return 'Name is required';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _categoryController,
+                decoration: const InputDecoration(
+                  labelText: 'Category',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _SupplierDropdown(
+                companyId: ref.watch(activeCompanyIdProvider),
+                selectedSupplierId: _selectedSupplierId,
+                onChanged: (value) {
+                  setState(() {
+                    _selectedSupplierId = value;
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _barQtyController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Initial Bar Qty',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _warehouseQtyController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Initial Warehouse Qty',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _barThresholdController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Bar Low Stock Threshold',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _warehouseThresholdController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Warehouse Low Stock Threshold',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton.icon(
+                onPressed: _isSaving ? null : _save,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save),
+                label: Text(_isSaving ? 'Saving...' : 'Save'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _isSaving ? null : () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class OrderDetailScreen extends ConsumerWidget {
+  const OrderDetailScreen({super.key, this.orderId});
+
+  static const String routeName = '/order-detail';
+  final String? orderId;
+
+  Stream<_Order?> _orderStream(String companyId, String id) {
+    return FirebaseFirestore.instance
+        .collection('companies')
+        .doc(companyId)
+        .collection('orders')
+        .doc(id)
+        .snapshots()
+        .map(_mapOrderDoc);
+  }
+
+  _Order? _mapOrderDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    if (!doc.exists) return null;
+    final data = doc.data() ?? {};
+    final items = (data['items'] as List<dynamic>? ?? [])
+        .map((item) {
+          final map = item as Map<String, dynamic>? ?? {};
+          return _OrderItem(
+            productId: map['productId'] as String? ?? '',
+            productName: map['productName'] as String? ?? 'Unknown',
+            quantity: (map['quantity'] as num?) ?? 0,
+          );
+        })
+        .where((i) => i.productId.isNotEmpty)
+        .toList();
+
+    return _Order(
+      id: doc.id,
+      status: (data['status'] as String?)?.toLowerCase() ?? 'pending',
+      createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
+      createdBy: data['createdBy'] as String?,
+      confirmedAt: (data['confirmedAt'] as Timestamp?)?.toDate(),
+      confirmedBy: data['confirmedBy'] as String?,
+      deliveredAt: (data['deliveredAt'] as Timestamp?)?.toDate(),
+      deliveredBy: data['deliveredBy'] as String?,
+      items: items,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final companyId = ref.watch(activeCompanyIdProvider);
+    if (companyId == null || orderId == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Order Details')),
+        body: const Center(child: Text('No order selected.')),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Order Details')),
+      body: StreamBuilder<_Order?>(
+        stream: _orderStream(companyId, orderId!),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final order = snapshot.data;
+          if (order == null) {
+            return const Center(child: Text('Order not found.'));
+          }
+
+          final statusColor = _statusColor(order.status);
+          return Column(
+            children: [
+              ListTile(
+                title: Text('Order ${order.id}'),
+                subtitle: Text(
+                  'Status: ${order.status.toUpperCase()}\nCreated: ${order.createdAt != null ? _formatDate(order.createdAt!) : 'Unknown'}',
+                ),
+                trailing: Chip(
+                  label: Text(order.status.toUpperCase()),
+                  backgroundColor: statusColor.withOpacity(0.15),
+                  labelStyle: TextStyle(color: statusColor),
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: order.items.length,
+                  itemBuilder: (context, index) {
+                    final item = order.items[index];
+                    return ListTile(
+                      leading: const Icon(Icons.inventory_2),
+                      title: Text(item.productName),
+                      trailing: Text('x${item.quantity}'),
+                    );
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12.0),
+                child: Row(
+                  children: [
+                    if (order.status == 'pending')
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: () => _markConfirmed(
+                            context,
+                            companyId,
+                            order.id,
+                          ),
+                          child: const Text('Mark as Confirmed'),
+                        ),
+                      ),
+                    if (order.status == 'pending') const SizedBox(width: 12),
+                    if (order.status == 'confirmed')
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: () => _confirmDelivery(
+                            context,
+                            companyId,
+                            order,
+                          ),
+                          child: const Text('Mark as Delivered'),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _markConfirmed(
+    BuildContext context,
+    String companyId,
+    String orderId,
+  ) async {
+    try {
+      await FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('orders')
+          .doc(orderId)
+          .update({
+        'status': 'confirmed',
+        'confirmedAt': FieldValue.serverTimestamp(),
+        'confirmedBy': FirebaseAuth.instance.currentUser?.uid,
+      });
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Order confirmed')),
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Failed to update order')),
+      );
+    }
+  }
+
+  Future<void> _confirmDelivery(
+    BuildContext context,
+    String companyId,
+    _Order order,
+  ) async {
+    final confirm = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Mark as Delivered'),
+            content: const Text(
+              'Mark this order as delivered and update warehouse stock?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Confirm'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirm) return;
+
+    try {
+      final companyRef =
+          FirebaseFirestore.instance.collection('companies').doc(companyId);
+      final orderRef = companyRef.collection('orders').doc(order.id);
+
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final orderSnap = await transaction.get(orderRef);
+        final data = orderSnap.data();
+        if (data == null) {
+          throw Exception('Order not found');
+        }
+        final status = (data['status'] as String?)?.toLowerCase() ?? 'pending';
+        if (status == 'delivered') {
+          return;
+        }
+        if (status != 'confirmed') {
+          throw Exception('Order must be confirmed before delivery');
+        }
+
+        final itemsRaw = data['items'] as List<dynamic>? ?? [];
+        for (final raw in itemsRaw) {
+          final item = raw as Map<String, dynamic>? ?? {};
+          final productId = item['productId'] as String?;
+          final qty = (item['quantity'] as num?) ?? 0;
+          if (productId == null || productId.isEmpty || qty <= 0) continue;
+
+          final invRef = companyRef.collection('inventory').doc(productId);
+          final invSnap = await transaction.get(invRef);
+          final invData = invSnap.data();
+          final currentWarehouse = (invData?['warehouseQty'] as num?) ?? 0;
+          final currentBar = (invData?['barQty'] as num?) ?? 0;
+          final newWarehouse = currentWarehouse + qty;
+
+          if (invSnap.exists) {
+            transaction.update(invRef, {
+              'warehouseQty': newWarehouse,
+            });
+          } else {
+            transaction.set(invRef, {
+              'warehouseQty': newWarehouse,
+              'barQty': currentBar,
+            });
+          }
+        }
+
+        transaction.update(orderRef, {
+          'status': 'delivered',
+          'deliveredAt': FieldValue.serverTimestamp(),
+          'deliveredBy': FirebaseAuth.instance.currentUser?.uid,
+        });
+      });
+
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Order marked as delivered')),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to deliver order: $e')),
+      );
+    }
+  }
+}
+
+class _OrderCreateItem {
+  _OrderCreateItem({this.productId, String? qty}) {
+    qtyController = TextEditingController(text: qty ?? '1');
+  }
+  String? productId;
+  late TextEditingController qtyController;
+}
+
+class OrderCreateScreen extends ConsumerStatefulWidget {
+  const OrderCreateScreen({super.key, this.initialProductId});
+
+  static const String routeName = '/order-create';
+  final String? initialProductId;
+
+  @override
+  ConsumerState<OrderCreateScreen> createState() => _OrderCreateScreenState();
+}
+
+class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen> {
+  String? _selectedSupplierId;
+  final List<_OrderCreateItem> _items = [];
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialProductId != null) {
+      _items.add(_OrderCreateItem(
+        productId: widget.initialProductId,
+        qty: '1',
+      ));
+    } else {
+      _items.add(_OrderCreateItem(qty: '1'));
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final item in _items) {
+      item.qtyController.dispose();
+    }
+    super.dispose();
+  }
+
+  void _addItem() {
+    setState(() {
+      _items.add(_OrderCreateItem(qty: '1'));
+    });
+  }
+
+  void _removeItem(int index) {
+    if (_items.length == 1) return;
+    setState(() {
+      _items.removeAt(index).qtyController.dispose();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final companyId = ref.watch(activeCompanyIdProvider);
+    if (companyId == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('New Order')),
+        body: const Center(child: Text('Select a company first.')),
+      );
+    }
+
+    final suppliersAsync = ref.watch(suppliersStreamProvider(companyId));
+    final productsAsync = ref.watch(productsStreamProvider(companyId));
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('New Order')),
+      body: suppliersAsync.when(
+        data: (suppliers) {
+          return productsAsync.when(
+            data: (products) {
+              final filteredProducts = _selectedSupplierId == null
+                  ? products
+                  : products
+                      .where(
+                        (p) =>
+                            p.supplierId != null &&
+                            p.supplierId == _selectedSupplierId,
+                      )
+                      .toList();
+
+              // Auto-select supplier if initial product has supplierId.
+              if (_selectedSupplierId == null &&
+                  widget.initialProductId != null) {
+                final p = products
+                    .firstWhere((e) => e.id == widget.initialProductId,
+                        orElse: () => _Product(
+                              id: '',
+                              name: '',
+                              category: '',
+                            ));
+                if (p.id.isNotEmpty && p.supplierId != null) {
+                  _selectedSupplierId = p.supplierId;
+                }
+              }
+
+              return SingleChildScrollView(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SupplierDropdown(
+                      companyId: companyId,
+                      selectedSupplierId: _selectedSupplierId,
+                      onChanged: (value) {
+                        setState(() {
+                          _selectedSupplierId = value;
+                          // Clear items when supplier changes to avoid mismatched products.
+                          for (final item in _items) {
+                            item.productId = null;
+                          }
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    ListView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: _items.length,
+                      itemBuilder: (context, index) {
+                        final item = _items[index];
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12.0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: DropdownButtonFormField<String?>(
+                                        value: item.productId,
+                                        items: [
+                                          const DropdownMenuItem<String?>(
+                                            value: null,
+                                            child: Text('Select product'),
+                                          ),
+                                          ...filteredProducts.map(
+                                            (p) => DropdownMenuItem<String?>(
+                                              value: p.id,
+                                              child: Text(p.name),
+                                            ),
+                                          ),
+                                        ],
+                                        onChanged: (value) {
+                                          setState(() {
+                                            item.productId = value;
+                                          });
+                                        },
+                                        decoration: const InputDecoration(
+                                          labelText: 'Product',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    SizedBox(
+                                      width: 100,
+                                      child: TextFormField(
+                                        controller: item.qtyController,
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Qty',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      onPressed: _items.length == 1
+                                          ? null
+                                          : () => _removeItem(index),
+                                      icon: const Icon(Icons.delete),
+                                      tooltip: 'Remove item',
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _addItem,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add Item'),
+                    ),
+                    const SizedBox(height: 20),
+                    ElevatedButton.icon(
+                      onPressed: _isSaving
+                          ? null
+                          : () => _saveOrder(
+                                context,
+                                companyId,
+                                suppliers,
+                                products,
+                              ),
+                      icon: _isSaving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.save),
+                      label:
+                          Text(_isSaving ? 'Creating...' : 'Create Order'),
+                    ),
+                    TextButton(
+                      onPressed: _isSaving ? null : () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                  ],
+                ),
+              );
+            },
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (e, _) =>
+                Center(child: Text('Failed to load products: $e')),
+          );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) =>
+            Center(child: Text('Failed to load suppliers: $e')),
+      ),
+    );
+  }
+
+  Future<void> _saveOrder(
+    BuildContext context,
+    String companyId,
+    List<_Supplier> suppliers,
+    List<_Product> products,
+  ) async {
+    final supplier = suppliers
+        .firstWhere((s) => s.id == _selectedSupplierId, orElse: () => _Supplier(id: '', name: ''));
+    if (_selectedSupplierId == null || supplier.id.isEmpty) {
+      _showError(context, 'Select a supplier.');
+      return;
+    }
+
+    final productMap = {for (final p in products) p.id: p};
+    final List<Map<String, dynamic>> itemsData = [];
+    final seen = <String>{};
+    for (final item in _items) {
+      final pid = item.productId;
+      if (pid == null || pid.isEmpty) continue;
+      if (seen.contains(pid)) {
+        _showError(context, 'Duplicate products are not allowed.');
+        return;
+      }
+      seen.add(pid);
+      final qty = num.tryParse(item.qtyController.text.trim()) ?? 0;
+      if (qty <= 0) continue;
+      final product = productMap[pid];
+      itemsData.add({
+        'productId': pid,
+        'productName': product?.name ?? 'Unknown',
+        'quantity': qty,
+      });
+    }
+
+    if (itemsData.isEmpty) {
+      _showError(context, 'Add at least one item with quantity.');
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      final ordersRef = FirebaseFirestore.instance
+          .collection('companies')
+          .doc(companyId)
+          .collection('orders');
+
+      await ordersRef.add({
+        'supplierId': supplier.id,
+        'supplierName': supplier.name,
+        'status': 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+        'createdBy': FirebaseAuth.instance.currentUser?.uid,
+        'items': itemsData,
+      });
+
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Order created')),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      if (!context.mounted) return;
+      _showError(context, 'Failed to create order: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  void _showError(BuildContext context, String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+}
+
+
+
