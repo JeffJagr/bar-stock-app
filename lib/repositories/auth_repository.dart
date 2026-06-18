@@ -53,6 +53,7 @@ class AuthRepository {
       'email': user.email,
       'name': (name ?? '').trim().isEmpty ? null : name?.trim(),
       'role': 'owner',
+      'companyIds': <String>[],
       'createdAt': FieldValue.serverTimestamp(),
     });
     return credential;
@@ -64,7 +65,7 @@ class AuthRepository {
     required String companyCode,
     required String pin,
   }) async {
-    final code = companyCode.trim();
+    final code = companyCode.trim().toUpperCase();
     final pinValue = pin.trim();
     if (code.isEmpty || pinValue.isEmpty) {
       throw StateError('Missing company code or PIN.');
@@ -77,8 +78,10 @@ class AuthRepository {
     }
 
     try {
-      final staffPinDoc =
-          await _firestore.collection('staffPins').doc(code).get();
+      final staffPinDoc = await _firestore
+          .collection('staffPins')
+          .doc(code)
+          .get();
       if (!staffPinDoc.exists) {
         throw StateError('Invalid company code.');
       }
@@ -87,23 +90,64 @@ class AuthRepository {
         throw StateError('Company not found for this code.');
       }
 
-      final staffSnap = await _firestore
+      await _firestore.collection('staffLoginAttempts').doc(sessionUserId).set({
+        'companyId': companyId,
+        'companyCode': code,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      var staffSnap = await _firestore
           .collection('companies')
           .doc(companyId)
           .collection('users')
           .where('pin', isEqualTo: pinValue)
+          .where('active', isEqualTo: true)
           .limit(1)
           .get();
+      if (staffSnap.docs.isEmpty) {
+        final legacyStaffSnap = await _firestore
+            .collection('companies')
+            .doc(companyId)
+            .collection('users')
+            .where('pin', isEqualTo: pinValue)
+            .limit(1)
+            .get();
+        if (legacyStaffSnap.docs.isNotEmpty) {
+          final legacyData = legacyStaffSnap.docs.first.data();
+          final isActive = legacyData['active'] as bool? ?? true;
+          if (isActive) {
+            staffSnap = legacyStaffSnap;
+          }
+        }
+      }
       if (staffSnap.docs.isEmpty) {
         throw StateError('Invalid PIN.');
       }
 
       final staffUserId = staffSnap.docs.first.id;
+      final staffName = (staffSnap.docs.first.data()['name'] as String? ?? '')
+          .trim();
+      final authUser = _auth.currentUser;
+      if (authUser != null &&
+          staffName.isNotEmpty &&
+          authUser.displayName != staffName) {
+        try {
+          await authUser.updateDisplayName(staffName);
+        } catch (_) {
+          // Ignore profile update errors; session can continue without displayName.
+        }
+      }
       await _firestore.collection('staffSessions').doc(sessionUserId).set({
         'companyId': companyId,
         'staffUserId': staffUserId,
+        if (staffName.isNotEmpty) 'staffName': staffName,
+        'active': true,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await _firestore
+          .collection('staffLoginAttempts')
+          .doc(sessionUserId)
+          .delete();
 
       return StaffAuthSession(
         companyId: companyId,
@@ -112,6 +156,14 @@ class AuthRepository {
       );
     } catch (e) {
       try {
+        if (sessionUserId.isNotEmpty) {
+          await _firestore
+              .collection('staffLoginAttempts')
+              .doc(sessionUserId)
+              .delete();
+        }
+      } catch (_) {}
+      try {
         await _auth.signOut();
       } catch (_) {}
       rethrow;
@@ -119,12 +171,40 @@ class AuthRepository {
   }
 
   Future<void> signOutStaff() async {
+    final sessionUserId = _auth.currentUser?.uid;
+    if (sessionUserId != null && sessionUserId.isNotEmpty) {
+      try {
+        await _firestore
+            .collection('staffSessions')
+            .doc(sessionUserId)
+            .delete();
+      } on FirebaseException catch (e, _) {
+        _logger.warn(
+          'Failed to delete staff session $sessionUserId: ${e.code}',
+        );
+        try {
+          await _firestore.collection('staffSessions').doc(sessionUserId).set({
+            'active': false,
+            'endedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } catch (inner, innerStack) {
+          _logger.error(
+            'Failed to mark staff session inactive',
+            error: inner,
+            stackTrace: innerStack,
+          );
+        }
+      }
+    }
     try {
       await _auth.signOut();
     } catch (e, stackTrace) {
-      _logger.error('Failed to sign out staff', error: e, stackTrace: stackTrace);
+      _logger.error(
+        'Failed to sign out staff',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
-    // TODO: Remove staffSessions entry for the current user when policy is defined.
   }
 }

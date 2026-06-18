@@ -1,3 +1,10 @@
+<<<<<<< HEAD
+=======
+plugins {
+    id("com.google.gms.google-services") version "4.4.4" apply false
+}
+
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
 allprojects {
     repositories {
         google()

@@ -1,6 +1,5 @@
 part of '../../app.dart';
 
-// TODO: Share field validators and error formatting across auth screens.
 
 class RoleSelectionScreen extends StatelessWidget {
   const RoleSelectionScreen({super.key});
@@ -102,6 +101,28 @@ class _OwnerLoginScreenState extends ConsumerState<OwnerLoginScreen> {
             );
     if (!mounted) return;
     if (success) {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        final companies = await ref
+            .read(companyRepositoryProvider)
+            .fetchCompaniesForOwner(uid: user.uid, email: user.email);
+        if (!mounted) return;
+        final persisted = await _loadPersistedActiveCompanyId(user.uid);
+        if (!mounted) return;
+        if (persisted != null &&
+            companies.any((company) => company.id == persisted)) {
+          ref.read(activeCompanyIdProvider.notifier).setActiveCompany(persisted);
+          context.goNamed(OwnerHomeScreen.routeName);
+          return;
+        }
+        if (companies.length == 1) {
+          ref
+              .read(activeCompanyIdProvider.notifier)
+              .setActiveCompany(companies.first.id);
+          context.goNamed(OwnerHomeScreen.routeName);
+          return;
+        }
+      }
       context.goNamed(CompanySelectionScreen.routeName);
     }
   }
@@ -153,17 +174,10 @@ class _OwnerLoginScreenState extends ConsumerState<OwnerLoginScreen> {
                       labelText: 'Email',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) {
-                      final email = value?.trim() ?? '';
-                      if (email.isEmpty) {
-                        return 'Email is required';
-                      }
-                      final emailRegex = RegExp(r'^[^@]+@[^@]+\.[^@]+$');
-                      if (!emailRegex.hasMatch(email)) {
-                        return 'Enter a valid email';
-                      }
-                      return null;
-                    },
+                    validator: (value) => Validators.email(
+                      value,
+                      message: 'Enter a valid email',
+                    ),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
@@ -174,12 +188,10 @@ class _OwnerLoginScreenState extends ConsumerState<OwnerLoginScreen> {
                       labelText: 'Password',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) {
-                      if ((value ?? '').isEmpty) {
-                        return 'Password is required';
-                      }
-                      return null;
-                    },
+                    validator: (value) => Validators.requiredField(
+                      value,
+                      message: 'Password is required',
+                    ),
                   ),
                   const SizedBox(height: 20),
                   ElevatedButton(
@@ -320,17 +332,10 @@ class _OwnerSignUpFormState extends ConsumerState<_OwnerSignUpForm> {
                       labelText: 'Email',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) {
-                      final email = value?.trim() ?? '';
-                      if (email.isEmpty) {
-                        return 'Email is required';
-                      }
-                      final emailRegex = RegExp(r'^[^@]+@[^@]+\.[^@]+$');
-                      if (!emailRegex.hasMatch(email)) {
-                        return 'Enter a valid email';
-                      }
-                      return null;
-                    },
+                    validator: (value) => Validators.email(
+                      value,
+                      message: 'Enter a valid email',
+                    ),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
@@ -341,16 +346,11 @@ class _OwnerSignUpFormState extends ConsumerState<_OwnerSignUpForm> {
                       labelText: 'Password',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) {
-                      final pwd = value ?? '';
-                      if (pwd.isEmpty) {
-                        return 'Password is required';
-                      }
-                      if (pwd.length < 6) {
-                        return 'Password must be at least 6 characters';
-                      }
-                      return null;
-                    },
+                    validator: (value) => Validators.minLength(
+                      value,
+                      length: 6,
+                      message: 'Password must be at least 6 characters',
+                    ),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
@@ -361,15 +361,11 @@ class _OwnerSignUpFormState extends ConsumerState<_OwnerSignUpForm> {
                       labelText: 'Confirm Password',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) {
-                      if ((value ?? '').isEmpty) {
-                        return 'Please confirm your password';
-                      }
-                      if (value != _passwordController.text) {
-                        return 'Passwords do not match';
-                      }
-                      return null;
-                    },
+                    validator: (value) => Validators.matchField(
+                      value,
+                      _passwordController.text,
+                      message: 'Passwords do not match',
+                    ),
                   ),
                   const SizedBox(height: 20),
                   ElevatedButton(
@@ -496,12 +492,10 @@ class _StaffLoginFormState extends ConsumerState<_StaffLoginForm> {
                       labelText: 'Company Code',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) {
-                      if ((value ?? '').trim().isEmpty) {
-                        return 'Company code is required';
-                      }
-                      return null;
-                    },
+                    validator: (value) => Validators.requiredField(
+                      value,
+                      message: 'Company code is required',
+                    ),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
@@ -512,12 +506,10 @@ class _StaffLoginFormState extends ConsumerState<_StaffLoginForm> {
                       labelText: 'PIN',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) {
-                      if ((value ?? '').trim().isEmpty) {
-                        return 'PIN is required';
-                      }
-                      return null;
-                    },
+                    validator: (value) => Validators.requiredField(
+                      value,
+                      message: 'PIN is required',
+                    ),
                   ),
                   const SizedBox(height: 20),
                   ElevatedButton(

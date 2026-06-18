@@ -8,6 +8,7 @@ import 'notes_repository.dart';
 import 'orders_repository.dart';
 import 'staff_repository.dart';
 import 'suppliers_repository.dart';
+import 'user_repository.dart';
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   return AuthRepository(
@@ -25,7 +26,10 @@ final inventoryRepositoryProvider = Provider<InventoryRepository>((ref) {
 });
 
 final ordersRepositoryProvider = Provider<OrdersRepository>((ref) {
-  return OrdersRepository(ref.read(firebaseServiceProvider));
+  return OrdersRepository(
+    ref.read(firebaseServiceProvider),
+    inventoryRepository: ref.read(inventoryRepositoryProvider),
+  );
 });
 
 final notesRepositoryProvider = Provider<NotesRepository>((ref) {
@@ -40,6 +44,9 @@ final staffRepositoryProvider = Provider<StaffRepository>((ref) {
   return StaffRepository(ref.read(firebaseServiceProvider));
 });
 
+final userRepositoryProvider = Provider<UserRepository>((ref) {
+  return UserRepository(ref.read(firebaseServiceProvider));
+});
+
 // TODO: Add fake repositories for testing/offline mode.
-// TODO: Enforce activeCompanyId precondition at repository call sites for multi-tenancy.
 // TODO: Add architecture boundary checks (lint/CI) so features only depend on repos/services.

@@ -20,22 +20,31 @@ class _SupplierDropdown extends ConsumerWidget {
     final suppliersAsync = ref.watch(suppliersStreamProvider(companyId!));
     return suppliersAsync.when(
       data: (suppliers) {
+        final dedupedSuppliers =
+            <String, SupplierModel>{
+                  for (final supplier in suppliers)
+                    if (supplier.id.trim().isNotEmpty)
+                      supplier.id.trim(): supplier,
+                }
+                .values
+                .toList(growable: false);
         final items = <DropdownMenuItem<String?>>[
           const DropdownMenuItem<String?>(
             value: null,
             child: Text('No supplier'),
           ),
-          ...suppliers.map(
+          ...dedupedSuppliers.map(
             (s) => DropdownMenuItem<String?>(
-              value: s.id,
+              value: s.id.trim(),
               child: Text(s.name),
             ),
           ),
         ];
-        final validIds = suppliers.map((s) => s.id).toSet();
+        final validIds = dedupedSuppliers.map((s) => s.id.trim()).toSet();
+        final selectedId = selectedSupplierId?.trim();
         final effectiveSelected =
-            (selectedSupplierId != null && validIds.contains(selectedSupplierId))
-                ? selectedSupplierId
+            (selectedId != null && validIds.contains(selectedId))
+                ? selectedId
                 : null;
         return InputDecorator(
           decoration: const InputDecoration(

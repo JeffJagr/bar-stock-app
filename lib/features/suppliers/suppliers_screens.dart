@@ -2,14 +2,12 @@
 
 part of '../../app.dart';
 
-// TODO: Move suppliers data access into SuppliersRepository-backed providers.
-
 class AddEditSupplierScreen extends ConsumerStatefulWidget {
   const AddEditSupplierScreen({super.key, this.supplier});
 
   static const String routeName = '/add-edit-supplier';
 
-  final _Supplier? supplier;
+  final SupplierModel? supplier;
 
   bool get isEditing => supplier != null;
 
@@ -48,6 +46,11 @@ class _AddEditSupplierScreenState
     final form = _formKey.currentState;
     if (form == null || !form.validate()) return;
 
+    if (!ref.read(isOnlineProvider)) {
+      _showError('You are offline. Please reconnect and try again.');
+      return;
+    }
+
     final companyId = ref.read(activeCompanyIdProvider);
     if (companyId == null) {
       _showError('No active company selected.');
@@ -56,23 +59,33 @@ class _AddEditSupplierScreenState
 
     setState(() => _isSaving = true);
     try {
-      final firestore = FirebaseFirestore.instance;
-      final suppliersRef = firestore
-          .collection('companies')
-          .doc(companyId)
-          .collection('suppliers');
+      final now = DateTime.now();
+      final phone = _phoneController.text.trim();
+      final email = _emailController.text.trim();
+      final supplier = SupplierModel(
+        id: widget.supplier?.id ?? '',
+        companyId: companyId,
+        name: _nameController.text.trim(),
+        phone: phone.isEmpty ? null : phone,
+        email: email.isEmpty ? null : email,
+        createdAt: widget.supplier?.createdAt ?? now,
+        updatedAt: now,
+      );
 
-      final data = {
-        'name': _nameController.text.trim(),
-        'phone': _phoneController.text.trim(),
-        'email': _emailController.text.trim(),
-      };
-
-      if (widget.isEditing) {
-        await suppliersRef.doc(widget.supplier!.id).update(data);
-      } else {
-        await suppliersRef.add(data);
+      final repository = ref.read(suppliersRepositoryProvider);
+      final conflict = await repository.findDuplicateSupplier(
+        companyId: companyId,
+        supplier: supplier,
+      );
+      if (conflict != null) {
+        _showError(conflict);
+        return;
       }
+
+      await repository.saveSupplier(
+            companyId: companyId,
+            supplier: supplier,
+          );
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -123,12 +136,8 @@ class _AddEditSupplierScreenState
                   labelText: 'Name',
                   border: OutlineInputBorder(),
                 ),
-                validator: (value) {
-                  if ((value ?? '').trim().isEmpty) {
-                    return 'Name is required';
-                  }
-                  return null;
-                },
+                validator: (value) =>
+                    Validators.requiredField(value, message: 'Name is required'),
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -137,6 +146,8 @@ class _AddEditSupplierScreenState
                   labelText: 'Phone (optional)',
                   border: OutlineInputBorder(),
                 ),
+                validator:
+                    (value) => Validators.optionalPhone(value, message: 'Invalid phone'),
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -145,6 +156,8 @@ class _AddEditSupplierScreenState
                   labelText: 'Email (optional)',
                   border: OutlineInputBorder(),
                 ),
+                validator:
+                    (value) => Validators.optionalEmail(value, message: 'Invalid email'),
               ),
               const SizedBox(height: 20),
               ElevatedButton.icon(
@@ -227,78 +240,111 @@ class SuppliersScreen extends ConsumerWidget {
             );
           }
 
-          return ListView.separated(
-            padding: const EdgeInsets.only(bottom: 80),
-            itemCount: suppliers.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (context, index) {
-              final supplier = suppliers[index];
-              return Dismissible(
-                key: ValueKey(supplier.id),
-                direction: DismissDirection.endToStart,
-                background: Container(
-                  color: Colors.redAccent,
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Align(
                   alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: const Icon(Icons.delete, color: Colors.white),
-                ),
-                confirmDismiss: (_) async {
-                  return await showDialog<bool>(
-                        context: context,
-                        builder: (context) => AlertDialog(
-                          title: const Text('Delete supplier?'),
-                          content: Text(
-                            'Are you sure you want to delete ${supplier.name}?',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(context, false),
-                              child: const Text('Cancel'),
-                            ),
-                            TextButton(
-                              onPressed: () => Navigator.pop(context, true),
-                              child: const Text('Delete'),
-                            ),
-                          ],
-                        ),
-                      ) ??
-                      false;
-                },
-                onDismissed: (_) async {
-                  await FirebaseFirestore.instance
-                      .collection('companies')
-                      .doc(companyId)
-                      .collection('suppliers')
-                      .doc(supplier.id)
-                      .delete();
-                },
-                child: ListTile(
-                  leading: const Icon(Icons.store),
-                  title: Text(supplier.name),
-                  subtitle: Text(
-                    [
-                      if (supplier.phone?.isNotEmpty == true) supplier.phone!,
-                      if (supplier.email?.isNotEmpty == true) supplier.email!,
-                    ].join(' | '),
+                  child: OutlinedButton.icon(
+                    onPressed: () => _exportSuppliersSnapshot(
+                      context: context,
+                      companyId: companyId,
+                      suppliers: suppliers,
+                    ),
+                    icon: const Icon(Icons.ios_share_outlined),
+                    label: const Text('Export / Print / Email'),
                   ),
-                  onTap: () {
-                    context.pushNamed(
-                      AddEditSupplierScreen.routeName,
-                      extra: supplier,
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  padding: const EdgeInsets.only(bottom: 80),
+                  itemCount: suppliers.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final supplier = suppliers[index];
+                    return Dismissible(
+                      key: ValueKey(supplier.id),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        color: Colors.redAccent,
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: const Icon(Icons.delete, color: Colors.white),
+                      ),
+                      confirmDismiss: (_) async {
+                        return await showDialog<bool>(
+                              context: context,
+                              builder: (context) => AlertDialog(
+                                title: const Text('Delete supplier?'),
+                                content: Text(
+                                  'Are you sure you want to delete ${supplier.name}?',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(context, true),
+                                    child: const Text('Delete'),
+                                  ),
+                                ],
+                              ),
+                            ) ??
+                            false;
+                      },
+                      onDismissed: (_) async {
+                        try {
+                          await ref
+                              .read(suppliersRepositoryProvider)
+                              .deleteSupplier(
+                                companyId: companyId,
+                                supplierId: supplier.id,
+                              );
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Failed to delete supplier: $e'),
+                            ),
+                          );
+                        }
+                      },
+                      child: ListTile(
+                        leading: const Icon(Icons.store),
+                        title: Text(supplier.name),
+                        subtitle: Text(
+                          [
+                            if (supplier.phone?.isNotEmpty == true)
+                              supplier.phone!,
+                            if (supplier.email?.isNotEmpty == true)
+                              supplier.email!,
+                          ].join(' | '),
+                        ),
+                        onTap: () {
+                          context.pushNamed(
+                            AddEditSupplierScreen.routeName,
+                            extra: supplier,
+                          );
+                        },
+                        trailing: IconButton(
+                          icon: const Icon(Icons.edit),
+                          onPressed: () {
+                            context.pushNamed(
+                              AddEditSupplierScreen.routeName,
+                              extra: supplier,
+                            );
+                          },
+                        ),
+                      ),
                     );
                   },
-                  trailing: IconButton(
-                    icon: const Icon(Icons.edit),
-                    onPressed: () {
-                      context.pushNamed(
-                        AddEditSupplierScreen.routeName,
-                        extra: supplier,
-                      );
-                    },
-                  ),
                 ),
-              );
-            },
+              ),
+            ],
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -314,7 +360,7 @@ class SuppliersScreen extends ConsumerWidget {
                 const SizedBox(height: 12),
                 ElevatedButton.icon(
                   onPressed: () =>
-                      ref.refresh(suppliersStreamProvider(companyId)),
+                      ref.invalidate(suppliersStreamProvider(companyId)),
                   icon: const Icon(Icons.refresh),
                   label: const Text('Retry'),
                 ),
@@ -324,11 +370,53 @@ class SuppliersScreen extends ConsumerWidget {
         ),
       ),
       floatingActionButton: FloatingActionButton(
+        heroTag: 'suppliers_fab',
         onPressed: () {
           context.pushNamed(AddEditSupplierScreen.routeName);
         },
         child: const Icon(Icons.add),
       ),
+    );
+  }
+
+  Future<void> _exportSuppliersSnapshot({
+    required BuildContext context,
+    required String companyId,
+    required List<SupplierModel> suppliers,
+  }) async {
+    if (suppliers.isEmpty) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nothing to export.')),
+      );
+      return;
+    }
+
+    final sorted = [...suppliers]
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final buffer = StringBuffer()
+      ..write(
+        _buildExportHeader(
+          title: 'Suppliers Snapshot',
+          companyId: companyId,
+          details: 'Suppliers: ${sorted.length}',
+        ),
+      );
+
+    for (final supplier in sorted) {
+      final phone = supplier.phone?.trim().isNotEmpty == true
+          ? supplier.phone!
+          : '-';
+      final email = supplier.email?.trim().isNotEmpty == true
+          ? supplier.email!
+          : '-';
+      buffer.writeln('- ${supplier.name} | Phone: $phone | Email: $email');
+    }
+
+    await _openExportActions(
+      context,
+      title: 'Suppliers Snapshot',
+      text: buffer.toString(),
     );
   }
 }

@@ -17,6 +17,11 @@ namespace {
 #endif
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+<<<<<<< HEAD
+=======
+constexpr int kMinWindowWidth = 960;
+constexpr int kMinWindowHeight = 640;
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
 
 /// Registry key for app theme preference.
 ///
@@ -206,6 +211,15 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
     }
+<<<<<<< HEAD
+=======
+    case WM_GETMINMAXINFO: {
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      info->ptMinTrackSize.x = kMinWindowWidth;
+      info->ptMinTrackSize.y = kMinWindowHeight;
+      return 0;
+    }
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
 
     case WM_ACTIVATE:
       if (child_content_ != nullptr) {

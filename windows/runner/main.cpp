@@ -27,7 +27,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
+<<<<<<< HEAD
   if (!window.Create(L"smart_bar_app", origin, size)) {
+=======
+  if (!window.Create(L"bar_stockapp_codexai", origin, size)) {
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

@@ -1,15 +1,15 @@
 part of '../../app.dart';
 
 class AppTheme {
-  static const Color _brandSeed = Color(0xFF0F766E);
+  static const Color defaultSeed = Color(0xFF0F766E);
   static const double _cornerRadius = 14;
 
-  static ThemeData light() {
-    return fromSeed(_brandSeed, Brightness.light);
+  static ThemeData light({Color? seed}) {
+    return fromSeed(seed ?? defaultSeed, Brightness.light);
   }
 
-  static ThemeData dark() {
-    return fromSeed(_brandSeed, Brightness.dark);
+  static ThemeData dark({Color? seed}) {
+    return fromSeed(seed ?? defaultSeed, Brightness.dark);
   }
 
   static ThemeData fromSeed(Color seed, Brightness brightness) {
@@ -17,7 +17,6 @@ class AppTheme {
       seedColor: seed,
       brightness: brightness,
     );
-    // TODO: Pull per-company theme seed from settings once stored in Firestore.
     return _baseTheme(scheme);
   }
 

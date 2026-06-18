@@ -15,7 +15,11 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+<<<<<<< HEAD
                BuildableName = "smart_bar_app.app"
+=======
+               BuildableName = "bar_stockapp_codexai.app"
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
                BlueprintName = "Runner"
                ReferencedContainer = "container:Runner.xcodeproj">
             </BuildableReference>
@@ -31,7 +35,11 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+<<<<<<< HEAD
             BuildableName = "smart_bar_app.app"
+=======
+            BuildableName = "bar_stockapp_codexai.app"
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
             BlueprintName = "Runner"
             ReferencedContainer = "container:Runner.xcodeproj">
          </BuildableReference>
@@ -66,7 +74,11 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+<<<<<<< HEAD
             BuildableName = "smart_bar_app.app"
+=======
+            BuildableName = "bar_stockapp_codexai.app"
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
             BlueprintName = "Runner"
             ReferencedContainer = "container:Runner.xcodeproj">
          </BuildableReference>
@@ -83,7 +95,11 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "33CC10EC2044A3C60003C045"
+<<<<<<< HEAD
             BuildableName = "smart_bar_app.app"
+=======
+            BuildableName = "bar_stockapp_codexai.app"
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
             BlueprintName = "Runner"
             ReferencedContainer = "container:Runner.xcodeproj">
          </BuildableReference>

@@ -1,4 +1,5 @@
 export 'company_model.dart';
+export 'company_invite_model.dart';
 export 'inventory_model.dart';
 export 'model_helpers.dart';
 export 'note_model.dart';

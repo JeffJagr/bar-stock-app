@@ -1,5 +1,9 @@
 {
   "dependencies": {
+<<<<<<< HEAD
     "firebase": "^12.7.0"
+=======
+    "firebase": "^12.6.0"
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
   }
 }

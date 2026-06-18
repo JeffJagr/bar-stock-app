@@ -8,6 +8,8 @@ class StaffUserModel {
     required this.companyId,
     required this.name,
     required this.pin,
+    this.role,
+    this.permissions = const {},
     this.active = true,
     this.createdAt,
     this.updatedAt,
@@ -17,6 +19,8 @@ class StaffUserModel {
   final String companyId;
   final String name;
   final String pin;
+  final String? role;
+  final Map<String, bool> permissions;
   final bool active;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -26,6 +30,8 @@ class StaffUserModel {
     String? companyId,
     String? name,
     String? pin,
+    String? role,
+    Map<String, bool>? permissions,
     bool? active,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -35,6 +41,8 @@ class StaffUserModel {
       companyId: companyId ?? this.companyId,
       name: name ?? this.name,
       pin: pin ?? this.pin,
+      role: role ?? this.role,
+      permissions: permissions ?? this.permissions,
       active: active ?? this.active,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -62,6 +70,8 @@ class StaffUserModel {
       companyId: companyId ?? (readString(json['companyId']) ?? ''),
       name: readString(json['name']) ?? 'Staff',
       pin: readString(json['pin']) ?? '',
+      role: readString(json['role']),
+      permissions: _readPermissions(json['permissions']),
       active: json['active'] as bool? ?? true,
       createdAt: readDateTime(json['createdAt']),
       updatedAt: readDateTime(json['updatedAt']),
@@ -73,6 +83,8 @@ class StaffUserModel {
       'companyId': companyId,
       'name': name,
       'pin': pin,
+      'role': role,
+      'permissions': permissions,
       'active': active,
     };
     if (createdAt != null) {
@@ -83,4 +95,18 @@ class StaffUserModel {
     }
     return data;
   }
+}
+
+Map<String, bool> _readPermissions(Object? raw) {
+  if (raw is! Map) return const {};
+  final result = <String, bool>{};
+  for (final entry in raw.entries) {
+    final key = entry.key?.toString();
+    if (key == null || key.trim().isEmpty) continue;
+    final value = entry.value;
+    if (value is bool) {
+      result[key] = value;
+    }
+  }
+  return result;
 }

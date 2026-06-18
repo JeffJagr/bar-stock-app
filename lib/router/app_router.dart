@@ -2,7 +2,7 @@ part of '../app.dart';
 
 class AppRouter {
   static GoRouter router({required String initialLocation}) {
-    // TODO: Switch detail routes to path params (e.g., /orders/:id) for deep-linkable URLs.
+    // TODO: Switch remaining detail routes to path params (e.g., products).
     return GoRouter(
       initialLocation: initialLocation,
       routes: [
@@ -82,6 +82,11 @@ class AppRouter {
           builder: (context, state) => const SettingsScreen(),
         ),
         GoRoute(
+          path: CompanyHistoryScreen.routeName,
+          name: CompanyHistoryScreen.routeName,
+          builder: (context, state) => const CompanyHistoryScreen(),
+        ),
+        GoRoute(
           path: StaffHomeScreen.routeName,
           name: StaffHomeScreen.routeName,
           builder: (context, state) => const StaffHomeScreen(),
@@ -95,7 +100,7 @@ class AppRouter {
           path: AddEditSupplierScreen.routeName,
           name: AddEditSupplierScreen.routeName,
           builder: (context, state) {
-            final supplier = state.extra as _Supplier?;
+            final supplier = state.extra as SupplierModel?;
             return AddEditSupplierScreen(supplier: supplier);
           },
         ),
@@ -104,13 +109,14 @@ class AppRouter {
           name: OrderDetailScreen.routeName,
           builder: (context, state) {
             final extra = state.extra;
+            final paramId = state.pathParameters['orderId'];
             if (extra is _OrderDetailArgs) {
               return OrderDetailScreen(
-                orderId: extra.orderId,
+                orderId: paramId ?? extra.orderId,
                 allowStatusChanges: extra.allowStatusChanges,
               );
             }
-            final orderId = extra as String?;
+            final orderId = paramId ?? (extra as String?);
             return OrderDetailScreen(orderId: orderId);
           },
         ),
@@ -134,18 +140,89 @@ class AppRouter {
         ),
       ],
       redirect: (context, state) {
+        bool requiresCompany(String location) {
+          return location.startsWith(OwnerHomeScreen.routeName) ||
+              location.startsWith(InventoryScreen.routeName) ||
+              location.startsWith(OrdersScreen.routeName) ||
+              location.startsWith(OrderCreateScreen.routeName) ||
+              location.startsWith(NotesScreen.routeName) ||
+              location.startsWith(SuppliersScreen.routeName) ||
+              location.startsWith(SettingsScreen.routeName) ||
+              location.startsWith(CompanyHistoryScreen.routeName) ||
+              location.startsWith(AddEditProductScreen.routeName) ||
+              location.startsWith(AddEditSupplierScreen.routeName) ||
+              location.startsWith(StaffListScreen.routeName) ||
+              location.startsWith(AddStaffScreen.routeName);
+        }
+
         final user = FirebaseAuth.instance.currentUser;
         final location = state.uri.path;
-        final isAuthRoute = location == '/' ||
+        final isAuthRoute =
+            location == '/' ||
             location == RoleSelectionScreen.routeName ||
             location == OwnerLoginScreen.routeName ||
             location == OwnerSignUpScreen.routeName ||
             location == StaffLoginScreen.routeName;
 
-        if (user == null && !isAuthRoute) {
+        if (user == null) {
+          return isAuthRoute ? null : RoleSelectionScreen.routeName;
+        }
+
+        final container = ProviderScope.containerOf(context, listen: false);
+        final staffSession = container.read(staffSessionProvider);
+        final activeCompanyId = container.read(activeCompanyIdProvider);
+
+        if (user.isAnonymous && staffSession == null) {
           return RoleSelectionScreen.routeName;
         }
-        // TODO: Add role/plan-based redirects once owner/staff access rules are formalized.
+
+        if (isAuthRoute) {
+          if (staffSession != null) {
+            return StaffHomeScreen.routeName;
+          }
+          if (activeCompanyId != null) {
+            return OwnerHomeScreen.routeName;
+          }
+          return CompanySelectionScreen.routeName;
+        }
+
+        if (staffSession != null) {
+          if (!location.startsWith(StaffHomeScreen.routeName)) {
+            return StaffHomeScreen.routeName;
+          }
+          return null;
+        }
+
+        if (location.startsWith(StaffHomeScreen.routeName)) {
+          return activeCompanyId != null
+              ? OwnerHomeScreen.routeName
+              : CompanySelectionScreen.routeName;
+        }
+
+        if (activeCompanyId == null && requiresCompany(location)) {
+          return CompanySelectionScreen.routeName;
+        }
+
+        if (activeCompanyId != null) {
+          final canManageSuppliers = container.read(
+            permissionCheckProvider(PermissionAction.manageSuppliers),
+          );
+          if (!canManageSuppliers &&
+              location.startsWith(SuppliersScreen.routeName)) {
+            // TODO: Redirect to upgrade screen once premium upsell UI exists.
+            return SettingsScreen.routeName;
+          }
+
+          final canCreateOrders = container.read(
+            permissionCheckProvider(PermissionAction.createOrders),
+          );
+          if (!canCreateOrders &&
+              location.startsWith(OrderCreateScreen.routeName)) {
+            // TODO: Redirect to upgrade screen once premium upsell UI exists.
+            return SettingsScreen.routeName;
+          }
+        }
+
         return null;
       },
     );

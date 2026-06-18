@@ -23,4 +23,12 @@ final connectivityStatusProvider = StreamProvider<ConnectivityStatus>((ref) {
   return service.statusStream;
 });
 
+final isOnlineProvider = Provider<bool>((ref) {
+  final statusAsync = ref.watch(connectivityStatusProvider);
+  return statusAsync.maybeWhen(
+    data: (status) => status == ConnectivityStatus.online,
+    orElse: () => true,
+  );
+});
+
 // TODO: Add provider-based wrappers for common Firebase refs (companies, users).

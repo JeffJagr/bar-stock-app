@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 # smart_bar_app
+=======
+# bar_stockapp_codexai
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
 
 A new Flutter project.
 

@@ -1,8 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
+<<<<<<< HEAD
         android:label="smart_bar_app"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+=======
+        android:label="bar_stockapp_codexai"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+        <!-- TODO: replace mipmap/ic_launcher assets with final Android-specific icon (no iOS or Android UI chrome in art) -->
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
         <activity
             android:name=".MainActivity"
             android:exported="true"

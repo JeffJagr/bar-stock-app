@@ -1,12 +1,516 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // TODO: Demo-only relaxed rules. Tighten before production.
-    // TODO: Restore role-based access (owners/partners/staff sessions).
-    // TODO: Lock down staffPins reads and staffSessions access.
-    // TODO: Enforce company scoping for all subcollections.
-    match /{document=**} {
-      allow read, write: if true;
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAnonymousUser() {
+      return isSignedIn() &&
+          request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(userDocPath());
+    }
+
+    function userDoc() {
+      return get(userDocPath());
+    }
+
+    function companyPath(companyId) {
+      return /databases/$(database)/documents/companies/$(companyId);
+    }
+
+    function companyExists(companyId) {
+      return exists(companyPath(companyId));
+    }
+
+    function companyDoc(companyId) {
+      return get(companyPath(companyId));
+    }
+
+    function hasCompanyFromUserDoc(companyId) {
+      return hasUserDoc() &&
+          userDoc().data.companyIds is list &&
+          companyId in userDoc().data.companyIds;
+    }
+
+    function hasLegacyCompanyAccess(companyId) {
+      return isSignedIn() &&
+          companyExists(companyId) &&
+          (
+            (
+              companyDoc(companyId).data.ownerIds is list &&
+              companyDoc(companyId).data.ownerIds.hasAny([request.auth.uid])
+            ) ||
+            (
+              request.auth.token.email is string &&
+              companyDoc(companyId).data.partnerEmails is list &&
+              companyDoc(companyId).data.partnerEmails.hasAny([
+                request.auth.token.email,
+              ])
+            )
+          );
+    }
+
+    function hasOwnerCompanyAccess(companyId) {
+      return isSignedIn() &&
+          (hasCompanyFromUserDoc(companyId) || hasLegacyCompanyAccess(companyId));
+    }
+
+    function isOwner() {
+      return hasUserDoc() &&
+          userDoc().data.role is string &&
+          userDoc().data.role == 'owner';
+    }
+
+    function staffSessionPath() {
+      return /databases/$(database)/documents/staffSessions/$(request.auth.uid);
+    }
+
+    function hasStaffSession() {
+      return isSignedIn() && exists(staffSessionPath());
+    }
+
+    function staffSession() {
+      return get(staffSessionPath());
+    }
+
+    function isStaffSession(companyId) {
+      return hasStaffSession() &&
+          staffSession().data.companyId == companyId &&
+          (
+            staffSession().data.active == null ||
+            staffSession().data.active == true
+          );
+    }
+
+    function staffSessionUserId(companyId) {
+      return staffSession().data.staffUserId;
+    }
+
+    function isStaffLoginAttempt(companyId) {
+      return isAnonymousUser() &&
+          exists(
+            /databases/$(database)/documents/staffLoginAttempts/$(request.auth.uid),
+          ) &&
+          get(
+                /databases/$(database)/documents/staffLoginAttempts/$(request.auth.uid),
+              ).data.companyId ==
+              companyId;
+    }
+
+    function staffProfilePath(companyId) {
+      return /databases/$(database)/documents/companies/$(companyId)/users/$(staffSessionUserId(companyId));
+    }
+
+    function staffProfileExists(companyId) {
+      return isStaffSession(companyId) && exists(staffProfilePath(companyId));
+    }
+
+    function staffProfile(companyId) {
+      return get(staffProfilePath(companyId));
+    }
+
+    function staffRole(companyId) {
+      return staffProfileExists(companyId) &&
+          staffProfile(companyId).data.role is string
+          ? staffProfile(companyId).data.role
+          : '';
+    }
+
+    function staffHasPermission(companyId, key) {
+      return staffProfileExists(companyId) &&
+          staffProfile(companyId).data.permissions is map &&
+          staffProfile(companyId).data.permissions[key] == true;
+    }
+
+    function staffRoleIn(companyId, roles) {
+      return staffRole(companyId) in roles;
+    }
+
+    function canReadCompany(companyId) {
+      return hasOwnerCompanyAccess(companyId) || isStaffSession(companyId);
+    }
+
+    function canAdjustQuantities(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'adjustQuantities') ||
+              staffHasPermission(companyId, 'canEditInventory') ||
+              staffRoleIn(companyId, ['owner', 'partner', 'manager', 'staff', 'bartender'])
+            )
+          );
+    }
+
+    function canEditProducts(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'editProducts') ||
+              staffHasPermission(companyId, 'canEditProducts') ||
+              staffRoleIn(companyId, ['owner', 'partner', 'manager'])
+            )
+          );
+    }
+
+    function canCreateOrders(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'createOrders') ||
+              staffHasPermission(companyId, 'canCreateOrders') ||
+              staffRoleIn(companyId, ['owner', 'partner', 'manager', 'staff', 'bartender'])
+            )
+          );
+    }
+
+    function canConfirmOrders(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'confirmOrders') ||
+              staffHasPermission(companyId, 'canConfirmOrders') ||
+              staffHasPermission(companyId, 'canUpdateOrderStatus') ||
+              staffRoleIn(companyId, ['owner', 'partner', 'manager'])
+            )
+          );
+    }
+
+    function canReceiveOrders(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'receiveOrders') ||
+              staffHasPermission(companyId, 'canReceiveOrders') ||
+              staffHasPermission(companyId, 'canUpdateOrderStatus') ||
+              staffRoleIn(companyId, ['owner', 'partner', 'manager'])
+            )
+          );
+    }
+
+    function canCreateNotes(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'canCreateNotes') ||
+              staffRoleIn(companyId, ['owner', 'partner', 'manager', 'staff', 'bartender'])
+            )
+          );
+    }
+
+    function canDeleteNotes(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'canDeleteNotes') ||
+              staffRoleIn(companyId, ['owner', 'partner'])
+            )
+          );
+    }
+
+    function canManageSuppliers(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'canManageSuppliers') ||
+              staffRoleIn(companyId, ['owner', 'partner', 'manager'])
+            )
+          );
+    }
+
+    function canManageStaff(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'canManageStaff') ||
+              staffRoleIn(companyId, ['owner', 'partner'])
+            )
+          );
+    }
+
+    function canEditCompanySettings(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'canEditCompanySettings') ||
+              staffRoleIn(companyId, ['owner', 'partner'])
+            )
+          );
+    }
+
+    function canDeleteCompany(companyId) {
+      return hasOwnerCompanyAccess(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffHasPermission(companyId, 'canDeleteCompany') ||
+              staffRoleIn(companyId, ['owner', 'partner'])
+            )
+          );
+    }
+
+    function requestCompanyIdMatches(companyId) {
+      return request.resource.data.companyId is string &&
+          request.resource.data.companyId == companyId;
+    }
+
+    function resourceCompanyIdMatches(companyId) {
+      return resource.data.companyId is string &&
+          resource.data.companyId == companyId;
+    }
+
+    function normalizeOrderStatus(status) {
+      return status is string
+          ? (status == 'pending'
+              ? 'added'
+              : (status == 'delivered' ? 'received' : status))
+          : 'added';
+    }
+
+    function isValidOrderStatus(status) {
+      return status == 'added' ||
+          status == 'confirmed' ||
+          status == 'received' ||
+          status == 'canceled';
+    }
+
+    function oldOrderStatus() {
+      return normalizeOrderStatus(resource.data.status);
+    }
+
+    function newOrderStatus() {
+      return normalizeOrderStatus(request.resource.data.status);
+    }
+
+    function canStaffUpdateOrder(companyId) {
+      return isStaffSession(companyId) &&
+          requestCompanyIdMatches(companyId) &&
+          resourceCompanyIdMatches(companyId) &&
+          isValidOrderStatus(newOrderStatus()) &&
+          (
+            (oldOrderStatus() == newOrderStatus() && canCreateOrders(companyId)) ||
+            (
+              oldOrderStatus() == 'added' &&
+              newOrderStatus() == 'confirmed' &&
+              canConfirmOrders(companyId)
+            ) ||
+            (
+              oldOrderStatus() == 'confirmed' &&
+              newOrderStatus() == 'received' &&
+              canReceiveOrders(companyId)
+            ) ||
+            (
+              newOrderStatus() == 'canceled' &&
+              (canConfirmOrders(companyId) || canReceiveOrders(companyId))
+            )
+          );
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow create, update, delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /staffPins/{code} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+          request.resource.data.companyId is string &&
+          hasOwnerCompanyAccess(request.resource.data.companyId);
+      allow update, delete: if isSignedIn() &&
+          resource.data.companyId is string &&
+          hasOwnerCompanyAccess(resource.data.companyId);
+    }
+
+    match /staffLoginAttempts/{attemptId} {
+      allow create: if isAnonymousUser() &&
+          request.auth.uid == attemptId &&
+          request.resource.data.companyId is string &&
+          request.resource.data.companyCode is string &&
+          exists(
+            /databases/$(database)/documents/staffPins/$(request.resource.data.companyCode),
+          ) &&
+          get(
+                /databases/$(database)/documents/staffPins/$(request.resource.data.companyCode),
+              ).data.companyId ==
+              request.resource.data.companyId;
+      allow read, delete: if isSignedIn() && request.auth.uid == attemptId;
+      allow update: if false;
+    }
+
+    match /staffSessions/{sessionId} {
+      allow create: if isSignedIn() &&
+          request.auth.uid == sessionId &&
+          request.resource.data.companyId is string &&
+          request.resource.data.staffUserId is string &&
+          (
+            hasOwnerCompanyAccess(request.resource.data.companyId) ||
+            isStaffLoginAttempt(request.resource.data.companyId)
+          );
+      allow read, delete: if isSignedIn() && request.auth.uid == sessionId;
+      allow update: if isSignedIn() && request.auth.uid == sessionId;
+    }
+
+    match /companies/{companyId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if isOwner() &&
+          request.resource.data.ownerIds is list &&
+          request.resource.data.ownerIds.hasAny([request.auth.uid]);
+      allow update: if hasOwnerCompanyAccess(companyId) || canEditCompanySettings(companyId);
+      allow delete: if canDeleteCompany(companyId);
+    }
+
+    match /companies/{companyId}/invites/{inviteId} {
+      allow read: if isSignedIn() &&
+          (
+            hasOwnerCompanyAccess(companyId) ||
+            request.auth.token.email == resource.data.email
+          );
+      allow create: if canEditCompanySettings(companyId) &&
+          requestCompanyIdMatches(companyId);
+      allow update, delete: if isSignedIn() &&
+          (
+            hasOwnerCompanyAccess(companyId) ||
+            request.auth.token.email == resource.data.email
+          );
+    }
+
+    match /companies/{companyId}/users/{userId} {
+      allow read: if hasOwnerCompanyAccess(companyId) ||
+          isStaffLoginAttempt(companyId) ||
+          (
+            isStaffSession(companyId) &&
+            (
+              staffSessionUserId(companyId) == userId ||
+              canManageStaff(companyId)
+            )
+          );
+      allow create: if canManageStaff(companyId) &&
+          requestCompanyIdMatches(companyId);
+      allow update: if (
+            canManageStaff(companyId) &&
+            requestCompanyIdMatches(companyId)
+          ) ||
+          (
+            isStaffSession(companyId) &&
+            staffSessionUserId(companyId) == userId &&
+            request.resource.data
+                .diff(resource.data)
+                .changedKeys()
+                .hasOnly(['active', 'updatedAt', 'companyId'])
+          );
+      allow delete: if canManageStaff(companyId);
+    }
+
+    match /companies/{companyId}/products/{productId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canEditProducts(companyId) && requestCompanyIdMatches(companyId);
+      allow update: if canEditProducts(companyId) &&
+          requestCompanyIdMatches(companyId) &&
+          resourceCompanyIdMatches(companyId);
+      allow delete: if canEditProducts(companyId) && resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/inventory/{inventoryId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canAdjustQuantities(companyId) && requestCompanyIdMatches(companyId);
+      allow update: if canAdjustQuantities(companyId) &&
+          requestCompanyIdMatches(companyId) &&
+          resourceCompanyIdMatches(companyId);
+      allow delete: if canAdjustQuantities(companyId) && resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/orders/{orderId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canCreateOrders(companyId) &&
+          requestCompanyIdMatches(companyId) &&
+          isValidOrderStatus(newOrderStatus()) &&
+          newOrderStatus() == 'added';
+      allow update: if (
+            hasOwnerCompanyAccess(companyId) &&
+            requestCompanyIdMatches(companyId) &&
+            resourceCompanyIdMatches(companyId)
+          ) ||
+          canStaffUpdateOrder(companyId);
+      allow delete: if hasOwnerCompanyAccess(companyId) && resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/notes/{noteId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canCreateNotes(companyId) && requestCompanyIdMatches(companyId);
+      allow update: if canCreateNotes(companyId) &&
+          requestCompanyIdMatches(companyId) &&
+          resourceCompanyIdMatches(companyId);
+      allow delete: if canDeleteNotes(companyId) && resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/suppliers/{supplierId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canManageSuppliers(companyId) && requestCompanyIdMatches(companyId);
+      allow update: if canManageSuppliers(companyId) &&
+          requestCompanyIdMatches(companyId) &&
+          resourceCompanyIdMatches(companyId);
+      allow delete: if canManageSuppliers(companyId) && resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/inventoryHistory/{entryId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canReadCompany(companyId) && requestCompanyIdMatches(companyId);
+      allow update, delete: if hasOwnerCompanyAccess(companyId) &&
+          resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/orderHistory/{entryId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canReadCompany(companyId) && requestCompanyIdMatches(companyId);
+      allow update, delete: if hasOwnerCompanyAccess(companyId) &&
+          resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/auditLogs/{entryId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canReadCompany(companyId) && requestCompanyIdMatches(companyId);
+      allow update, delete: if hasOwnerCompanyAccess(companyId) &&
+          resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/staffAudit/{entryId} {
+      allow read: if canReadCompany(companyId);
+      allow create: if canManageStaff(companyId) && requestCompanyIdMatches(companyId);
+      allow update, delete: if hasOwnerCompanyAccess(companyId) &&
+          resourceCompanyIdMatches(companyId);
+    }
+
+    match /companies/{companyId}/members/{memberId} {
+      allow read: if canReadCompany(companyId);
+      allow create, update, delete: if canManageStaff(companyId);
+    }
+
+    match /companies/{companyId}/counters/{counterId} {
+      allow read: if canReadCompany(companyId);
+      allow create, update: if counterId == 'default' &&
+          (hasOwnerCompanyAccess(companyId) || canCreateOrders(companyId));
+      allow delete: if hasOwnerCompanyAccess(companyId);
+    }
+
+    match /companies/{companyId}/{document=**} {
+      allow read, write: if false;
     }
   }
 }

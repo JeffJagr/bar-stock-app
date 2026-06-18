@@ -5,7 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
+<<<<<<< HEAD
 	<string>Smart Bar App</string>
+=======
+	<string>Bar Stockapp Codexai</string>
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +17,11 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
+<<<<<<< HEAD
 	<string>smart_bar_app</string>
+=======
+	<string>bar_stockapp_codexai</string>
+>>>>>>> e8dbb5441c5dcdc6bcbce030c9a12d86c6c37a7f
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
